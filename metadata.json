@@ -1,0 +1,6 @@
+{
+  "name": "MEGA BOOK",
+  "description": "Professional Cricket Exchange and Match Management Platform with live Back/Lay markets, Toss Winner, First & Second Innings Fancy Sessions, Demo Wallet, and Admin Panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
