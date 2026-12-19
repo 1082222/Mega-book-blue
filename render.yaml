@@ -1,0 +1,30 @@
+# MEGA BOOK on Render (free web service).
+#
+# WARNING: Render's free filesystem is EPHEMERAL. The SQLite database at
+# DB_PATH is wiped on every spin-down (after ~15 minutes without traffic),
+# restart, and redeploy, and free services cannot attach a persistent disk.
+# Users, wallets, and bets WILL be lost. Use this only to test the site.
+# For data that must survive, use Northflank with a persistent volume or an
+# Oracle Cloud Always Free VM — see DEPLOY-FREE.md.
+services:
+  - type: web
+    name: megabookcrikkkk
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      # Secrets: Render prompts for these on first deploy (sync: false).
+      # There are NO default admin credentials — the server refuses to
+      # start on a fresh database until both admin variables are set.
+      - key: ADMIN_LOGIN_ID
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DB_PATH
+        value: /app/data/mega-book.db
+      - key: FORCE_SECURE_COOKIE
+        value: "1"
+      # PORT is provided by Render; the server binds 0.0.0.0:$PORT.

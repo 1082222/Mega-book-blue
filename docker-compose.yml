@@ -1,0 +1,26 @@
+# MEGA BOOK on a VPS / Oracle Cloud Always Free VM.
+# Usage:
+#   cp .env.example .env   # then edit .env with real secret values
+#   docker compose up -d --build
+# The SQLite database lives in the named volume below, so it survives
+# container rebuilds and VM reboots. Back the volume up regularly.
+services:
+  mega-book:
+    build: .
+    container_name: mega-book
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DB_PATH: /app/data/mega-book.db
+    ports:
+      # App on host port 3000. Put Caddy/Nginx in front for HTTPS on 80/443,
+      # or change to "80:3000" for plain HTTP testing only.
+      - "3000:3000"
+    volumes:
+      - mega-book-data:/app/data
+
+volumes:
+  mega-book-data:
