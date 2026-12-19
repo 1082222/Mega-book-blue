@@ -793,7 +793,7 @@ export default function AdminPanel(props: AdminProps) {
           await patch(`/api/admin/users/${target.id}`, body);
           toast(`${success} successfully.`, 'success');
           searchUsers(userSearch);
-          if (selectedUserId === target.id) loadUserDetail(target.id);
+          if (selectedUserId === String(target.id)) loadUserDetail(target.id);
         } catch (err) { toast(errorMessage(err), 'error'); }
       },
     });
@@ -855,7 +855,7 @@ export default function AdminPanel(props: AdminProps) {
                 <thead><tr><th>Name</th><th>Mobile</th><th>Balance</th><th>KYC</th><th>Status</th><th className="hidden md:table-cell">Joined</th><th /></tr></thead>
                 <tbody>
                   {usersList.map((u) => (
-                    <tr key={u.id} className={selectedUserId === u.id ? 'bg-blue-50/70' : ''}>
+                    <tr key={u.id} className={selectedUserId === String(u.id) ? 'bg-blue-50/70' : ''}>
                       <td className="font-semibold text-slate-800">{u.fullName}{u.role === 'admin' && <span className="chip ml-2" style={{ background: COLORS.navy, color: '#fff' }}>Admin</span>}</td>
                       <td>{u.countryCode} {u.mobile}</td>
                       <td className="font-semibold">{inr(u.balancePaise)}</td>
@@ -864,7 +864,7 @@ export default function AdminPanel(props: AdminProps) {
                       <td className="hidden whitespace-nowrap text-slate-500 md:table-cell">{fmtDate(u.createdAt)}</td>
                       <td>
                         <button type="button" className="btn btn-outline btn-sm"
-                          onClick={() => { setSelectedUserId(u.id); loadUserDetail(u.id); }}>
+                          onClick={() => { setSelectedUserId(String(u.id)); loadUserDetail(u.id); }}>
                           View
                         </button>
                       </td>
@@ -1125,7 +1125,7 @@ export default function AdminPanel(props: AdminProps) {
             <div className="mt-5">
               <EditMatchForm
                 key={editMatchId}
-                match={matches.find((m) => m.id === editMatchId) as Match}
+                match={matches.find((m) => String(m.id) === editMatchId) as Match}
                 toast={toast}
                 onSaved={fetchMatches}
               />
@@ -1248,7 +1248,7 @@ export default function AdminPanel(props: AdminProps) {
             <div className="mt-5">
               <ScoreEditor
                 key={scoreMatchId}
-                match={matches.find((m) => m.id === scoreMatchId) as Match}
+                match={matches.find((m) => String(m.id) === scoreMatchId) as Match}
                 toast={toast}
                 onSaved={fetchMatches}
               />
@@ -1306,7 +1306,7 @@ export default function AdminPanel(props: AdminProps) {
       toast('Enter session runs between 1 and 1000.', 'error');
       return;
     }
-    setSavingRunsId(market.id);
+    setSavingRunsId(String(market.id));
     try {
       await patch(`/api/admin/markets/${market.id}`, { runsLine });
       toast(`${market.name} runs changed to ${runsLine}.`, 'success');
@@ -1362,9 +1362,9 @@ export default function AdminPanel(props: AdminProps) {
                                     aria-label={`${mk.name} session runs`}
                                   />
                                   <button type="button" className="btn btn-royal btn-sm"
-                                    disabled={savingRunsId === mk.id || mk.status === 'settled'}
+                                    disabled={savingRunsId === String(mk.id) || mk.status === 'settled'}
                                     onClick={() => saveSessionRuns(mk)}>
-                                    {savingRunsId === mk.id ? <Spinner size={13} color="#fff" /> : 'Save'}
+                                    {savingRunsId === String(mk.id) ? <Spinner size={13} color="#fff" /> : 'Save'}
                                   </button>
                                 </div>
                               </td>
@@ -1483,7 +1483,7 @@ export default function AdminPanel(props: AdminProps) {
   const setBulkRatio = (marketId: string, idx: number, field: 'back' | 'lay' | 'yes' | 'no', value: string) => {
     setRatioEdits((prev) => {
       const fallback =
-        matches.flatMap((m) => m.markets).find((mk) => mk.id === marketId)?.selections || [];
+        matches.flatMap((m) => m.markets).find((mk) => String(mk.id) === String(marketId))?.selections || [];
       const current = prev[marketId] || fallback;
       return {
         ...prev,
@@ -1575,8 +1575,8 @@ export default function AdminPanel(props: AdminProps) {
   };
 
   /* ---------- 13. Result Management ---------- */
-  const resultMatch = matches.find((m) => m.id === resultMatchId);
-  const resultMarket = resultMatch?.markets.find((mk) => mk.id === resultMarketId);
+  const resultMatch = matches.find((m) => String(m.id) === resultMatchId);
+  const resultMarket = resultMatch?.markets.find((mk) => String(mk.id) === resultMarketId);
 
   const settleMarket = () => {
     if (!resultMarket || !outcome) { toast('Select a match, market and result first.', 'error'); return; }
@@ -1710,7 +1710,7 @@ export default function AdminPanel(props: AdminProps) {
   );
 
   /* ---------- 14. Wallet Management ---------- */
-  const walletTarget = walletUsers.find((u) => u.id === walletUserId);
+  const walletTarget = walletUsers.find((u) => String(u.id) === walletUserId);
   const renderWalletManagement = () => (
     <div className="fade-up">
       <SectionHeader title="Wallet Management" sub="Find a user and add, deduct, set or reset their balance." />
@@ -1734,9 +1734,9 @@ export default function AdminPanel(props: AdminProps) {
           ) : (
             <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {walletUsers.map((u) => (
-                <button key={u.id} type="button" onClick={() => setWalletUserId(u.id)}
+                <button key={u.id} type="button" onClick={() => setWalletUserId(String(u.id))}
                   className="rounded-xl border-2 px-4 py-3 text-left transition"
-                  style={walletUserId === u.id
+                  style={walletUserId === String(u.id)
                     ? { borderColor: COLORS.royal, background: '#EAF2FB' }
                     : { borderColor: '#E2E8F0', background: '#fff' }}>
                   <span className="block truncate font-bold text-slate-800">{u.fullName}</span>
