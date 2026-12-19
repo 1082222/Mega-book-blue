@@ -1572,7 +1572,7 @@ export default function App() {
         </aside>
       </div>
 
-      <main className="mx-auto w-full max-w-6xl px-3 pb-28 pt-4 sm:px-4 md:pb-12">
+      <main className="mx-auto w-full max-w-6xl px-3 pb-28 pt-4 sm:px-4 lg:pb-12">
         {settings.announcement && view !== 'auth' && (
           <div className="mb-4 flex items-start gap-2.5 rounded-xl px-4 py-3 text-sm font-medium text-white shadow-sm fade-up"
             style={{ background: `linear-gradient(90deg, ${COLORS.royal}, ${COLORS.primary})` }}>
@@ -1711,12 +1711,12 @@ export default function App() {
         )}
       </main>
 
-      <footer className="hidden pb-8 text-center text-xs text-slate-400 md:block">
+      <footer className="hidden pb-8 text-center text-xs text-slate-400 lg:block">
         MEGA BOOK · Cricket Exchange · Play responsibly. 18+ only.
       </footer>
 
       {/* mobile bottom nav */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/97 shadow-[0_-2px_12px_rgba(11,28,51,0.08)] backdrop-blur md:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/97 shadow-[0_-2px_12px_rgba(11,28,51,0.08)] backdrop-blur lg:hidden">
         <div className="grid grid-cols-5">
           {bottomNav.map((item) => {
             const active = view === item.target || (item.target === 'search' && view === 'match');
