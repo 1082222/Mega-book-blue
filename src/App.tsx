@@ -1,17 +1,17 @@
 import React from 'react';
 import { errorMessage, get, post, setCsrfToken } from './api';
 import type {
-  AppNotification, Bet, Bootstrap, Market, Match, Selection, Settings,
-  SlipSelection, Toast, ToastKind, Transaction, User, Withdrawal,
+AppNotification, Bet, Bootstrap, Market, Match, Selection, Settings,
+SlipSelection, Toast, ToastKind, Transaction, User, Withdrawal,
 } from './types';
 import {
-  COLORS, ConfirmModal, EmptyState, ErrorState, Field, Icon, LoadingBlock, Logo,
-  SkeletonCards, Spinner, StatusChip, Toasts, fmtDate, inr, normalizeBet, pts,
-  type ConfirmState,
+COLORS, ConfirmModal, EmptyState, ErrorState, Field, Icon, LoadingBlock, Logo,
+SkeletonCards, Spinner, StatusChip, Toasts, fmtDate, inr, normalizeBet, pts,
+type ConfirmState,
 } from './ui';
 import AdminPanel from './Admin';
 
-export type View = 'cricket' | 'search' | 'match' | 'mybets' | 'wallet' | 'settings' | 'notifications' | 'auth' | 'admin';
+export type View = 'cricket' | 'matches' | 'match' | 'search' | 'mybets' | 'wallet' | 'settings' | 'notifications' | 'auth' | 'admin';
 type TabMode = 'Fancy' | 'Fixed';
 
 const DEFAULT_SETTINGS: Settings = {
@@ -31,26 +31,7 @@ function scoreText(score: Match['scoreA']): string {
 }
 
 /* ============================ odds / match cards ============================ */
-function OddsButton({ label, value, kind, onClick, sub }: {
-  label: string; value: number; kind: 'back' | 'lay'; onClick: () => void; sub?: string;
-}) {
-  const valid = !!value && value > 1;
-  return (
-    <button
-      type="button"
-      className={`odds ${kind === 'back' ? 'odds-back' : 'odds-lay'}`}
-      disabled={!valid}
-      onClick={onClick}
-      aria-label={`${label} at ${oddsText(value)}${sub ? `, ${sub}` : ''}`}
-    >
-      <span className="odds-label">{label}</span>
-      <span className="odds-value">{oddsText(value)}</span>
-      {sub ? <span className="text-[10px] font-bold opacity-70">{sub}</span> : null}
-    </button>
-  );
-}
-
-export interface SlipPanelProps {
+export interface SlipContext {
   slip: SlipSelection | null;
   settings: Settings;
   balancePaise: number;
@@ -59,33 +40,114 @@ export interface SlipPanelProps {
   toast: (msg: string, kind?: ToastKind) => void;
 }
 
-/* Inline bet panel: expands under the tapped market, like the reference video. */
-function InlineBetPanel({ slip, settings, balancePaise, onClose, onPlaced, toast }: {
+function ordinal(n: number): string {
+  if (n === 1) return '1st';
+  if (n === 2) return '2nd';
+  if (n === 3) return '3rd';
+  return `${n}th`;
+}
+
+function teamInitials(team: string): string {
+  const words = team.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return '—';
+  if (words.length === 1) return (words[0] || '').slice(0, 3).toUpperCase();
+  return words.map((w) => w.charAt(0)).join('').slice(0, 3).toUpperCase();
+}
+
+function oversText(score: Match['scoreA']): string {
+  const overs = Number(score?.overs || 0);
+  return Number.isFinite(overs) ? overs.toFixed(1) : String(score?.overs || '0.0');
+}
+
+function marketStatusText(market: Market): string {
+  if (market.status === 'active') return 'OPEN';
+  if (market.status === 'settled') return 'SETTLED';
+  if (market.status === 'locked') return 'LOCKED';
+  return 'SUSPENDED';
+}
+
+function OddsButton({ label, value, kind, onClick, disabled, selected }: {
+  label: string; value: number; kind: 'back' | 'lay'; onClick: () => void;
+  disabled?: boolean; selected?: boolean;
+}) {
+  const valid = !!value && value > 1 && !disabled;
+  return (
+    <button
+      type="button"
+      className={`odds ${kind === 'back' ? 'odds-back' : 'odds-lay'}`}
+      style={selected ? { boxShadow: `inset 0 0 0 2px ${COLORS.navy}` } : undefined}
+      disabled={!valid}
+      onClick={onClick}
+      aria-label={`${label} at ${oddsText(value)}`}
+      aria-pressed={!!selected}
+    >
+      <span className="odds-value">{oddsText(value)}</span>
+      <span className="odds-label">{label}</span>
+    </button>
+  );
+}
+
+function isSlipSelected(ctx: SlipContext, market: Market, selectionKey: string, side: 'BACK' | 'LAY'): boolean {
+  return !!ctx.slip && ctx.slip.market.id === market.id
+    && ctx.slip.selection.key === selectionKey && ctx.slip.side === side;
+}
+
+/* Inline bet slip: expands directly under the tapped market, like the
+   reference video — ratio stepper, stake stepper, quick stakes,
+   Cancel / Place Bet. The server re-validates ratio + runs line. */
+function InlineBetSlip({ slip, settings, balancePaise, onClose, onPlaced, toast, className }: {
   slip: SlipSelection;
   settings: Settings;
   balancePaise: number;
   onClose: () => void;
   onPlaced: (user?: User) => void;
   toast: (msg: string, kind?: ToastKind) => void;
+  className?: string;
 }) {
   const [ratio, setRatio] = React.useState(slip.ratio);
   const [stake, setStake] = React.useState('');
   const [placing, setPlacing] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const panelRef = React.useRef<HTMLDivElement>(null);
   const [idempotencyKey] = React.useState(() =>
     typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()
       : `slip-${Date.now()}-${Math.random().toString(36).slice(2)}`,
   );
 
+  React.useEffect(() => {
+    panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, []);
+
+  const isBackSide = slip.side === 'BACK' || slip.side === 'YES';
   const stakeRupees = parseFloat(stake) || 0;
   const stakePaise = Math.round(stakeRupees * 100);
-  const isBack = slip.side === 'BACK';
-  const liabilityPaise = isBack ? stakePaise : Math.round(stakePaise * (ratio - 1));
-  const profitPaise = isBack ? Math.round(stakePaise * (ratio - 1)) : stakePaise;
-  const isSession = slip.market.type === 'fancy';
-  const selectionText = isSession
-    ? `${slip.market.milestone} Over · ${slip.runsLine ?? slip.market.runsLine} Runs`
-    : slip.selection.label;
+  const liabilityPaise = isBackSide ? stakePaise : Math.round(stakePaise * (ratio - 1));
+  const profitPaise = isBackSide ? Math.round(stakePaise * (ratio - 1)) : stakePaise;
+
+  const ratioStep = slip.ratio >= 10 ? 1 : slip.ratio >= 3 ? 0.1 : 0.01;
+  const adjustRatio = (dir: 1 | -1) => {
+    setError('');
+    setRatio((prev) => {
+      const next = Math.round((prev + dir * ratioStep) * 100) / 100;
+      // BACK can only move down from the market ratio, LAY only up —
+      // anything more favourable than the market is not available.
+      if (isBackSide) return Math.min(slip.ratio, Math.max(1.01, next));
+      return Math.max(slip.ratio, Math.min(999, next));
+    });
+  };
+  const ratioAtMarket = Math.abs(ratio - slip.ratio) < 0.001;
+  const minusDisabled = isBackSide ? ratio <= 1.01 : ratioAtMarket;
+  const plusDisabled = isBackSide ? ratioAtMarket : ratio >= 999;
+
+  const adjustStake = (delta: number) => {
+    setError('');
+    setStake((prev) => String(Math.max(0, (parseFloat(prev) || 0) + delta)));
+  };
+  const addQuickStake = (amt: number) => {
+    setError('');
+    setStake((prev) => String((parseFloat(prev) || 0) + amt));
+  };
 
   let invalidReason = '';
   if (stakePaise <= 0) invalidReason = 'Enter a stake amount.';
@@ -93,252 +155,340 @@ function InlineBetPanel({ slip, settings, balancePaise, onClose, onPlaced, toast
     invalidReason = `Minimum stake is ${inr(settings.minStakePaise)}.`;
   else if (settings.maxStakePaise > 0 && stakePaise > settings.maxStakePaise)
     invalidReason = `Maximum stake is ${inr(settings.maxStakePaise)}.`;
-  else if (liabilityPaise > balancePaise) invalidReason = 'Insufficient balance for this bet.';
-
-  const stepRatio = (delta: number) =>
-    setRatio((r) => Math.min(slip.ratio, Math.max(1.01, Math.round((r + delta) * 100) / 100)));
-  const stepStake = (delta: number) =>
-    setStake(String(Math.max(0, (parseFloat(stake) || 0) + delta)));
-  const addStake = (amt: number) => setStake(String((parseFloat(stake) || 0) + amt));
+  else if (liabilityPaise > balancePaise)
+    invalidReason = `Insufficient balance. Liability ${inr(liabilityPaise)} is more than your wallet balance ${inr(balancePaise)}.`;
 
   const place = async () => {
     if (placing) return;
-    if (invalidReason) { toast(invalidReason, 'error'); return; }
+    if (invalidReason) { setError(invalidReason); return; }
     setPlacing(true);
+    setError('');
     try {
       const res = await post<{ bet: Bet; user?: User; duplicate?: boolean }>('/api/bets', {
         marketId: slip.market.id,
         selectionKey: slip.selection.key,
         side: slip.side,
         stakePaise,
-        ratio,
-        runsLine: isSession ? (slip.runsLine ?? slip.market.runsLine ?? null) : null,
+        ratio: slip.ratio,
+        requestedRatio: ratio,
+        runsLine: slip.market.type === 'fancy' ? slip.market.runsLine : undefined,
         idempotencyKey,
       });
       toast(res.duplicate ? 'Bet already placed.' : 'Bet placed successfully.', 'success');
       onPlaced(res.user);
       onClose();
     } catch (err) {
-      toast(errorMessage(err), 'error');
+      setError(errorMessage(err));
     } finally {
       setPlacing(false);
     }
   };
 
-  const stepperBtn = 'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white text-lg font-black text-slate-700 ring-1 ring-slate-200 active:bg-slate-100';
+  const stepperBtn = 'flex w-11 shrink-0 items-center justify-center text-xl font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-transparent';
 
   return (
-    <div
-      className="mt-3 rounded-xl border-2 p-3 fade-up"
-      style={{ borderColor: isBack ? '#7FB8E8' : '#F2A0B5', background: isBack ? '#EFF6FE' : '#FDF0F3' }}
-      role="region" aria-label={`Bet slip: ${slip.side} ${selectionText}`}
-    >
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <p className="min-w-0 truncate text-sm font-bold" style={{ color: COLORS.navy }}>
-          <span className="chip mr-1.5" style={{ background: isBack ? COLORS.back : COLORS.lay, color: COLORS.navy }}>
-            {slip.side}
-          </span>
-          {selectionText}
-          <span className="block truncate text-xs font-medium text-slate-500">
-            {slip.match.teamA} vs {slip.match.teamB} · {slip.market.name}
-            {isSession ? (isBack ? ' · BACK = total reaches the runs line' : ' · LAY = total below the runs line') : ''}
-          </span>
-        </p>
-        <p className="shrink-0 text-right text-xs font-semibold text-slate-500">
-          Balance
-          <span className="block text-sm font-black" style={{ color: COLORS.navy }}>{inr(balancePaise)}</span>
-        </p>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2.5">
-        <div>
-          <p className="mb-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">Ratio</p>
-          <div className="flex items-center gap-1.5">
-            <button type="button" className={stepperBtn} onClick={() => stepRatio(-0.01)} aria-label="Decrease ratio">−</button>
-            <input
-              className="input min-w-0 flex-1 px-1 py-2 text-center text-base font-black" inputMode="decimal" type="number"
-              step="0.01" min="1.01" max={slip.ratio} value={ratio.toFixed(2)} aria-label="Ratio"
-              onChange={(e) => {
-                const v = parseFloat(e.target.value);
-                if (Number.isFinite(v)) setRatio(Math.min(slip.ratio, Math.max(1.01, Math.round(v * 100) / 100)));
-              }}
-            />
-            <button type="button" className={stepperBtn} onClick={() => stepRatio(0.01)}
-              disabled={ratio >= slip.ratio} aria-label="Increase ratio">+</button>
-          </div>
+    <div ref={panelRef} role="region" aria-label={`Bet slip for ${slip.selection.label}`}
+      className={`scroll-mb-32 px-3.5 py-3.5 ${className || ''}`}
+      style={{ background: isBackSide ? '#EFF6FE' : '#FEF1F4' }}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-black" style={{ color: COLORS.navy }}>
+            <span className="mr-1.5 rounded px-1.5 py-0.5 text-[11px] font-black"
+              style={{ background: isBackSide ? COLORS.back : COLORS.lay, color: COLORS.navy }}>
+              {slip.side}
+            </span>
+            {slip.selection.label}
+          </p>
+          <p className="mt-0.5 truncate text-xs font-medium text-slate-500">
+            {slip.market.name}
+            {slip.market.type === 'fancy' && slip.market.runsLine > 0
+              ? ` · ${slip.market.runsLine} Runs — BACK reaches ${slip.market.runsLine}+, LAY below ${slip.market.runsLine}`
+              : ` · ${slip.match.teamA} vs ${slip.match.teamB}`}
+          </p>
         </div>
-        <div>
-          <p className="mb-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">Stake (₹)</p>
-          <div className="flex items-center gap-1.5">
-            <button type="button" className={stepperBtn} onClick={() => stepStake(-100)} aria-label="Decrease stake">−</button>
-            <input
-              className="input min-w-0 flex-1 px-1 py-2 text-center text-base font-black" inputMode="numeric" type="number"
-              min="0" placeholder="0" value={stake} aria-label="Stake amount" autoFocus
-              onChange={(e) => setStake(e.target.value)}
-            />
-            <button type="button" className={stepperBtn} onClick={() => stepStake(100)} aria-label="Increase stake">+</button>
-          </div>
+        <div className="shrink-0 text-right text-xs font-bold leading-tight">
+          <p style={{ color: COLORS.emerald }}>Profit {stakePaise > 0 ? `+${inr(profitPaise)}` : '—'}</p>
+          <p className="mt-0.5 text-red-600">Liability {stakePaise > 0 ? `-${inr(liabilityPaise)}` : '—'}</p>
         </div>
       </div>
 
-      <div className="mt-2.5 grid grid-cols-4 gap-1.5">
-        {[100, 300, 500, 1000, 20000, 25000, 50000, 100000].map((amt) => (
-          <button key={amt} type="button" className="filter-chip px-1 py-2 text-[13px]" onClick={() => addStake(amt)}>
-            {amt.toLocaleString('en-IN')}
-          </button>
+      <div className="mt-3 grid grid-cols-2 gap-2.5">
+        <div>
+          <span className="label">Ratio</span>
+          <div className="flex overflow-hidden rounded-lg border border-slate-300 bg-white">
+            <button type="button" aria-label="Decrease ratio" className={stepperBtn}
+              disabled={minusDisabled} onClick={() => adjustRatio(-1)}>−</button>
+            <div aria-label={`Ratio ${ratio.toFixed(2)}`}
+              className="flex min-w-0 flex-1 items-center justify-center border-x border-slate-200 py-2 text-base font-black"
+              style={{ color: COLORS.navy }}>
+              {ratio.toFixed(2)}
+            </div>
+            <button type="button" aria-label="Increase ratio" className={stepperBtn}
+              disabled={plusDisabled} onClick={() => adjustRatio(1)}>+</button>
+          </div>
+        </div>
+        <div>
+          <label className="label" htmlFor={`stake-${slip.market.id}`}>Stake (₹)</label>
+          <div className="flex overflow-hidden rounded-lg border border-slate-300 bg-white">
+            <button type="button" aria-label="Decrease stake" className={stepperBtn}
+              onClick={() => adjustStake(-100)}>−</button>
+            <input
+              id={`stake-${slip.market.id}`}
+              aria-label="Stake amount"
+              className="min-w-0 flex-1 border-x border-slate-200 py-2 text-center text-base font-black outline-none"
+              style={{ color: COLORS.navy }}
+              inputMode="numeric"
+              pattern="[0-9]*"
+              type="number"
+              min="0"
+              placeholder="0"
+              value={stake}
+              onChange={(e) => { setStake(e.target.value); setError(''); }}
+            />
+            <button type="button" aria-label="Increase stake" className={stepperBtn}
+              onClick={() => adjustStake(100)}>+</button>
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-2.5 space-y-1.5">
+        {[[100, 300, 500, 1000], [20000, 25000, 50000, 100000]].map((row) => (
+          <div key={row.join('-')} className="grid grid-cols-4 gap-1.5">
+            {row.map((amt) => (
+              <button key={amt} type="button" aria-label={`Add ₹${amt} to stake`}
+                className="rounded-lg border border-slate-300 bg-white py-2 text-sm font-bold text-slate-800 transition hover:bg-slate-50 active:bg-slate-100"
+                onClick={() => addQuickStake(amt)}>
+                {amt}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
 
-      <div className="mt-3 flex items-center justify-between rounded-lg bg-white/80 px-3 py-2 text-sm">
-        <span className="font-semibold" style={{ color: COLORS.emerald }}>
-          Profit +{inr(profitPaise)}
-        </span>
-        <span className="font-semibold text-red-600">Liability −{inr(liabilityPaise)}</span>
-        <span className="hidden font-medium text-slate-500 sm:inline">Return {inr(stakePaise + profitPaise)}</span>
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-slate-600">
+        <span>Wallet Balance <strong style={{ color: COLORS.navy }}>{inr(balancePaise)}</strong></span>
+        {stakePaise > 0 && (
+          <>
+            <span style={{ color: COLORS.emerald }}>Potential Profit +{inr(profitPaise)}</span>
+            <span className="text-red-600">Liability -{inr(liabilityPaise)}</span>
+          </>
+        )}
+        {settings.minStakePaise > 0 && <span>Min {inr(settings.minStakePaise)}</span>}
+        {settings.maxStakePaise > 0 && <span>Max {inr(settings.maxStakePaise)}</span>}
       </div>
-      {stakePaise > 0 && invalidReason && (
-        <p className="mt-2 text-sm font-semibold text-red-600">{invalidReason}</p>
+
+      {error && (
+        <p role="alert" className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">{error}</p>
       )}
 
-      <div className="mt-3 grid grid-cols-2 gap-2.5">
-        <button type="button" className="btn btn-outline bg-white py-3" onClick={onClose} disabled={placing}>
+      <div className="mt-3 flex gap-2.5">
+        <button type="button" onClick={onClose} disabled={placing}
+          className="flex-1 rounded-lg border border-slate-300 bg-white py-3 text-sm font-bold text-slate-800 transition hover:bg-slate-50 disabled:opacity-50">
           Cancel
         </button>
-        <button type="button" className="btn btn-primary py-3 text-base" onClick={place} disabled={placing}>
-          {placing ? <Spinner size={18} color="#fff" /> : null}
-          {placing ? 'Placing…' : 'Place Bet'}
+        <button type="button" onClick={place} disabled={placing}
+          className="flex-[1.4] rounded-lg py-3 text-sm font-black text-white transition disabled:opacity-60"
+          style={{ background: COLORS.primary }}>
+          {placing ? 'Placing bet…' : 'Place Bet'}
         </button>
       </div>
     </div>
   );
 }
 
-function FixedMarket({ match, market, onOdds, slipProps }: {
-  match: Match; market: Market; onOdds: (s: SlipSelection) => void; slipProps?: SlipPanelProps;
-}) {
+function MaybeSlip({ market, ctx, className }: { market: Market; ctx: SlipContext; className?: string }) {
+  if (!ctx.slip || ctx.slip.market.id !== market.id) return null;
+  const slip = ctx.slip;
   return (
-    <div className="border-t border-slate-100 px-4 py-3">
-      <div className="mb-2 flex items-center justify-between">
-        <h4 className="text-xs font-bold uppercase tracking-wider" style={{ color: COLORS.darkBlue }}>
-          {market.name || (market.type === 'match_winner' ? 'Match Winner' : 'Toss Winner')}
-        </h4>
-        <span className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider">
-          <span style={{ color: COLORS.royal }}>BACK</span>
-          <span className="text-pink-500">LAY</span>
-          {market.status !== 'active' && <StatusChip status={market.status} />}
-        </span>
-      </div>
-      {market.status === 'active' ? (
-        <div className="space-y-2">
-          {market.selections.map((sel) => (
-            <div key={sel.key} className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800">{sel.label}</span>
-              <div className="flex w-40 shrink-0 gap-1.5 sm:w-48">
-                <OddsButton label="BACK" value={sel.back} kind="back"
-                  onClick={() => onOdds({ match, market, selection: sel, side: 'BACK', ratio: sel.back })} />
-                <OddsButton label="LAY" value={sel.lay} kind="lay"
-                  onClick={() => onOdds({ match, market, selection: sel, side: 'LAY', ratio: sel.lay })} />
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="rounded-lg bg-slate-50 px-3 py-2.5 text-center text-sm font-semibold text-slate-500">
-          {market.status === 'settled' ? 'Settled' : market.status === 'locked' ? 'Locked' : 'Suspended'}
-        </p>
-      )}
-      {slipProps?.slip && slipProps.slip.market.id === market.id && (
-        <InlineBetPanel key={`${slipProps.slip.market.id}-${slipProps.slip.selection.key}-${slipProps.slip.side}`}
-          slip={slipProps.slip} settings={slipProps.settings} balancePaise={slipProps.balancePaise}
-          onClose={slipProps.onClose} onPlaced={slipProps.onPlaced} toast={slipProps.toast} />
-      )}
-    </div>
+    <InlineBetSlip
+      key={`${slip.market.id}-${slip.selection.key}-${slip.side}`}
+      slip={slip}
+      settings={ctx.settings}
+      balancePaise={ctx.balancePaise}
+      onClose={ctx.onClose}
+      onPlaced={ctx.onPlaced}
+      toast={ctx.toast}
+      className={className}
+    />
   );
 }
 
-function FancyMarkets({ match, markets, onOdds, slipProps, showAll = false }: {
-  match: Match; markets: Market[]; onOdds: (s: SlipSelection) => void;
-  slipProps?: SlipPanelProps; showAll?: boolean;
+/* Match Winner / Toss Winner section. Detail variant gets the dark navy
+   header bar with BACK / LAY column labels from the reference picture. */
+function MarketSection({ match, market, onOdds, slipCtx, variant }: {
+  match: Match; market: Market; onOdds: (s: SlipSelection) => void;
+  slipCtx: SlipContext; variant: 'detail' | 'card';
 }) {
-  const visible = showAll ? markets : markets.filter((m) => m.status === 'active');
-  if (visible.length === 0) {
+  const detail = variant === 'detail';
+  const oddsWidth = detail ? 'w-[9.75rem] sm:w-44' : 'w-40 sm:w-48';
+  const title = market.name || (market.type === 'match_winner' ? 'Match Winner' : 'Toss Winner');
+  const rows = (
+    <div className={detail ? 'divide-y divide-slate-100' : 'space-y-2'}>
+      {market.selections.map((sel) => (
+        <div key={sel.key} className={`flex items-center gap-2 ${detail ? 'px-4 py-3' : ''}`}>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[15px] font-semibold text-slate-900">{sel.label}</span>
+            <span className="block text-xs font-medium text-slate-400">
+              {market.status === 'active' ? 'Open' : marketStatusText(market)}
+            </span>
+          </span>
+          <div className={`flex ${oddsWidth} shrink-0 gap-1.5`}>
+            <OddsButton label="BACK" value={sel.back} kind="back" disabled={market.status !== 'active'}
+              selected={isSlipSelected(slipCtx, market, sel.key, 'BACK')}
+              onClick={() => onOdds({ match, market, selection: sel, side: 'BACK', ratio: sel.back })} />
+            <OddsButton label="LAY" value={sel.lay} kind="lay" disabled={market.status !== 'active'}
+              selected={isSlipSelected(slipCtx, market, sel.key, 'LAY')}
+              onClick={() => onOdds({ match, market, selection: sel, side: 'LAY', ratio: sel.lay })} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+  if (!detail) {
+    return (
+      <div className="border-t border-slate-100 px-4 py-3">
+        <div className="mb-2 flex items-center gap-2">
+          <h4 className="min-w-0 flex-1 truncate text-xs font-bold uppercase tracking-wider" style={{ color: COLORS.darkBlue }}>
+            {title}
+          </h4>
+          <span className={`grid ${oddsWidth} shrink-0 grid-cols-2 text-center text-[11px] font-black`}>
+            <span style={{ color: COLORS.royal }}>BACK</span>
+            <span className="text-rose-500">LAY</span>
+          </span>
+        </div>
+        {rows}
+        <MaybeSlip market={market} ctx={slipCtx} className="mt-3 rounded-xl border border-slate-200" />
+      </div>
+    );
+  }
+  return (
+    <section className="card overflow-hidden" aria-label={title}>
+      <div className="flex items-center gap-2 px-4 py-3" style={{ background: COLORS.navy }}>
+        <h3 className="min-w-0 flex-1 text-[15px] font-bold leading-tight text-white">
+          {title} <span className="ml-1 whitespace-nowrap text-[11px] font-semibold text-sky-300">· {marketStatusText(market)}</span>
+        </h3>
+        <span className={`grid ${oddsWidth} shrink-0 grid-cols-2 text-center text-xs font-black tracking-wider`}>
+          <span className="text-sky-200">BACK</span>
+          <span className="text-rose-200">LAY</span>
+        </span>
+      </div>
+      {rows}
+      <MaybeSlip market={market} ctx={slipCtx} className="border-t border-slate-200" />
+    </section>
+  );
+}
+
+/* One innings of Fancy Sessions. Detail variant gets the green header bar. */
+function SessionSection({ match, innings, markets, onOdds, slipCtx, variant }: {
+  match: Match; innings: 1 | 2; markets: Market[];
+  onOdds: (s: SlipSelection) => void; slipCtx: SlipContext; variant: 'detail' | 'card';
+}) {
+  const detail = variant === 'detail';
+  const oddsWidth = detail ? 'w-[9.75rem] sm:w-44' : 'w-40 sm:w-48';
+  const rows = markets
+    .filter((m) => m.innings === innings)
+    .sort((a, b) => (a.milestone || 0) - (b.milestone || 0));
+  if (rows.length === 0) return null;
+  const score = innings === 1 ? match.scoreA : match.scoreB;
+  const title = innings === 1 ? 'First Innings Fancy Sessions' : 'Second Innings Fancy Sessions';
+  const body = (
+    <div className={detail ? 'divide-y divide-slate-100' : 'space-y-2'}>
+      {rows.map((market) => {
+        const base: Selection = market.selections[0] || {
+          key: 'session', label: 'Session', back: 0, lay: 0, yes: 0, no: 0,
+        };
+        const backRatio = base.back || base.yes;
+        const layRatio = base.lay || base.no;
+        const sel: Selection = {
+          ...base,
+          label: market.runsLine > 0 ? `${market.runsLine} Runs` : market.name,
+        };
+        const open = market.status === 'active' && market.runsLine > 0;
+        return (
+          <React.Fragment key={market.id}>
+            <div className={`flex items-center gap-2 ${detail ? 'px-4 py-3' : ''}`}>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] font-semibold leading-snug text-slate-900">
+                  {market.milestone ? `${ordinal(market.milestone)} Over` : market.name}
+                  {market.runsLine > 0 ? ` · ${market.runsLine} Runs` : ' · Runs not set'}
+                </span>
+                <span className="block text-xs font-medium leading-snug text-slate-400">
+                  Score: {score.runs}/{score.wickets} · Over: {oversText(score)} · Line: {market.runsLine} Runs · {marketStatusText(market)}
+                </span>
+              </span>
+              <div className={`flex ${oddsWidth} shrink-0 gap-1.5`}>
+                <OddsButton label="BACK" value={backRatio} kind="back" disabled={!open}
+                  selected={isSlipSelected(slipCtx, market, sel.key, 'BACK')}
+                  onClick={() => onOdds({ match, market, selection: sel, side: 'BACK', ratio: backRatio })} />
+                <OddsButton label="LAY" value={layRatio} kind="lay" disabled={!open}
+                  selected={isSlipSelected(slipCtx, market, sel.key, 'LAY')}
+                  onClick={() => onOdds({ match, market, selection: sel, side: 'LAY', ratio: layRatio })} />
+              </div>
+            </div>
+            <MaybeSlip market={market} ctx={slipCtx}
+              className={detail ? 'border-t border-slate-200' : 'mt-2 rounded-xl border border-slate-200'} />
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+  if (!detail) {
+    return (
+      <div className="border-t border-slate-100 px-4 py-3">
+        <div className="mb-2 flex items-center gap-2">
+          <h4 className="min-w-0 flex-1 truncate text-xs font-bold uppercase tracking-wider" style={{ color: COLORS.darkBlue }}>
+            {innings === 1 ? 'First Innings' : 'Second Innings'} Sessions
+          </h4>
+          <span className={`grid ${oddsWidth} shrink-0 grid-cols-2 text-center text-[11px] font-black`}>
+            <span style={{ color: COLORS.royal }}>BACK</span>
+            <span className="text-rose-500">LAY</span>
+          </span>
+        </div>
+        {body}
+      </div>
+    );
+  }
+  return (
+    <section className="card overflow-hidden" aria-label={title}>
+      <div className="px-4 py-3"
+        style={{ background: `linear-gradient(90deg, #097A44, ${COLORS.emerald})` }}>
+        <h3 className="text-[15px] font-bold leading-tight text-white">{title}</h3>
+        <span className="mt-0.5 block text-xs font-medium leading-snug text-emerald-100">
+          Session runs — BACK reaches the line, LAY stays below it
+        </span>
+        <span className={`ml-auto mt-1.5 grid ${oddsWidth} grid-cols-2 text-center text-xs font-black tracking-wider`}>
+          <span className="text-sky-100">BACK</span>
+          <span className="text-rose-100">LAY</span>
+        </span>
+      </div>
+      {body}
+    </section>
+  );
+}
+
+function FancyMarkets({ match, markets, onOdds, slipCtx }: {
+  match: Match; markets: Market[]; onOdds: (s: SlipSelection) => void; slipCtx: SlipContext;
+}) {
+  if (markets.length === 0) {
     return (
       <div className="border-t border-slate-100 px-4 py-3">
         <p className="rounded-lg bg-slate-50 px-3 py-2.5 text-center text-sm font-medium text-slate-500">
-          No sessions open right now.
+          No fancy sessions open right now.
         </p>
       </div>
     );
   }
   return (
     <>
-      {[1, 2].map((inn) => {
-        const rows = visible
-          .filter((m) => m.innings === inn)
-          .sort((a, b) => (a.milestone || 0) - (b.milestone || 0));
-        if (rows.length === 0) return null;
-        return (
-          <div key={inn} className="border-t border-slate-100 px-4 py-3">
-            <div className="mb-2 flex items-center justify-between">
-              <h4 className="text-xs font-bold uppercase tracking-wider" style={{ color: COLORS.darkBlue }}>
-                {inn === 1 ? 'First Innings Sessions' : 'Second Innings Sessions'}
-              </h4>
-              <span className="flex gap-2 text-[11px] font-bold uppercase tracking-wider">
-                <span style={{ color: COLORS.royal }}>BACK</span>
-                <span className="text-pink-500">LAY</span>
-              </span>
-            </div>
-            <div className="space-y-2">
-              {rows.map((market) => {
-                const sel: Selection = market.selections[0] || {
-                  key: 'session', label: 'Session', back: 0, lay: 0, yes: 0, no: 0,
-                };
-                const back = sel.back ?? sel.yes ?? 0;
-                const lay = sel.lay ?? sel.no ?? 0;
-                const runs = market.runsLine;
-                return (
-                  <div key={market.id}>
-                    <div className="flex items-center gap-2">
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold text-slate-800">
-                          {market.milestone} Over{runs != null ? ` · ${runs} Runs` : ''}
-                        </span>
-                        <span className="block truncate text-xs text-slate-500">
-                          {market.status === 'active'
-                            ? 'BACK: total reaches runs · LAY: total below runs'
-                            : market.status}
-                        </span>
-                      </span>
-                      {market.status === 'active' ? (
-                        <div className="flex w-40 shrink-0 gap-1.5 sm:w-48">
-                          <OddsButton label="BACK" value={back} kind="back" sub={runs != null ? `${runs} Runs` : undefined}
-                            onClick={() => onOdds({ match, market, selection: sel, side: 'BACK', ratio: back, runsLine: runs })} />
-                          <OddsButton label="LAY" value={lay} kind="lay" sub={runs != null ? `${runs} Runs` : undefined}
-                            onClick={() => onOdds({ match, market, selection: sel, side: 'LAY', ratio: lay, runsLine: runs })} />
-                        </div>
-                      ) : (
-                        <StatusChip status={market.status} />
-                      )}
-                    </div>
-                    {slipProps?.slip && slipProps.slip.market.id === market.id && (
-                      <InlineBetPanel key={`${slipProps.slip.market.id}-${slipProps.slip.side}`}
-                        slip={slipProps.slip} settings={slipProps.settings} balancePaise={slipProps.balancePaise}
-                        onClose={slipProps.onClose} onPlaced={slipProps.onPlaced} toast={slipProps.toast} />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
+      <SessionSection match={match} innings={1} markets={markets} onOdds={onOdds} slipCtx={slipCtx} variant="card" />
+      <SessionSection match={match} innings={2} markets={markets} onOdds={onOdds} slipCtx={slipCtx} variant="card" />
     </>
   );
 }
 
-export function MatchCard({ match, mode, onOdds, onOpen, slipProps }: {
+export function MatchCard({ match, mode, onOdds, onOpen, slipCtx }: {
   match: Match; mode: TabMode; onOdds: (s: SlipSelection) => void;
-  onOpen?: (match: Match) => void; slipProps?: SlipPanelProps;
+  onOpen: (match: Match) => void; slipCtx: SlipContext;
 }) {
   const mw = match.markets.find((m) => m.type === 'match_winner');
   const toss = match.markets.find((m) => m.type === 'toss_winner');
@@ -352,8 +502,9 @@ export function MatchCard({ match, mode, onOdds, onOpen, slipProps }: {
           </p>
           <StatusChip status={match.status} />
         </div>
-        <button type="button" className="mt-2.5 block w-full space-y-1.5 text-left"
-          onClick={() => onOpen?.(match)} aria-label={`Open ${match.teamA} vs ${match.teamB}`}>
+        <button type="button" onClick={() => onOpen(match)}
+          aria-label={`Open ${match.teamA} vs ${match.teamB} match page`}
+          className="mt-2.5 block w-full space-y-1.5 text-left">
           {[
             { team: match.teamA, score: match.scoreA },
             { team: match.teamB, score: match.scoreB },
@@ -364,80 +515,109 @@ export function MatchCard({ match, mode, onOdds, onOpen, slipProps }: {
             </span>
           ))}
         </button>
-        {match.status === 'In-Play' && (
-          <p className="mt-1.5 text-xs font-medium text-slate-500">
-            {match.innings === 2 ? '2nd Innings' : '1st Innings'} in progress
-          </p>
+        {match.tags.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {match.tags.map((t) => (
+              <span key={t} className="chip" style={{ background: '#EAF2FB', color: COLORS.darkBlue }}>{t}</span>
+            ))}
+          </div>
         )}
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          {match.tags.map((t) => (
-            <span key={t} className="chip" style={{ background: '#EAF2FB', color: COLORS.darkBlue }}>{t}</span>
-          ))}
-          {onOpen && (
-            <button type="button" className="btn btn-outline btn-sm ml-auto" onClick={() => onOpen(match)}>
-              All Markets
-            </button>
-          )}
-        </div>
       </div>
       {mode === 'Fixed' ? (
-        <>
-          {mw && <FixedMarket match={match} market={mw} onOdds={onOdds} slipProps={slipProps} />}
-          {toss && <FixedMarket match={match} market={toss} onOdds={onOdds} slipProps={slipProps} />}
-          {!mw && !toss && (
+        mw
+          ? <MarketSection match={match} market={mw} onOdds={onOdds} slipCtx={slipCtx} variant="card" />
+          : (
             <div className="border-t border-slate-100 px-4 py-3">
               <p className="rounded-lg bg-slate-50 px-3 py-2.5 text-center text-sm font-medium text-slate-500">
-                Markets will open soon.
+                No markets open right now.
               </p>
             </div>
-          )}
-        </>
+          )
       ) : (
-        <FancyMarkets match={match} markets={fancy} onOdds={onOdds} slipProps={slipProps} />
+        <FancyMarkets match={match} markets={fancy} onOdds={onOdds} slipCtx={slipCtx} />
       )}
+      <button type="button" onClick={() => onOpen(match)}
+        aria-label={`View all markets for ${match.teamA} vs ${match.teamB}: Match, Toss and Session`}
+        className="flex w-full items-center justify-between border-t border-slate-100 px-4 py-3 text-sm font-bold transition hover:bg-slate-50"
+        style={{ color: COLORS.royal }}>
+        <span>
+          Match · Toss · Session
+          {toss && toss.selections[0]
+            ? <span className="ml-2 text-xs font-semibold text-slate-400">Toss {oddsText(toss.selections[0].back)} / {oddsText(toss.selections[0].lay)}</span>
+            : null}
+        </span>
+        <span>All Markets ›</span>
+      </button>
     </article>
   );
 }
 
-/* Match page: score card, then Match Winner, Toss Winner, Sessions — one scroll. */
-function MatchDetail({ match, onOdds, onBack, slipProps }: {
-  match: Match; onOdds: (s: SlipSelection) => void; onBack: () => void; slipProps?: SlipPanelProps;
+/* Match page: score header, then Match Winner, Toss Winner and both
+   innings' Sessions in one line/order on a single scrolling page. */
+function MatchDetail({ match, onBack, onOdds, slipCtx }: {
+  match: Match; onBack: () => void; onOdds: (s: SlipSelection) => void; slipCtx: SlipContext;
 }) {
   const mw = match.markets.find((m) => m.type === 'match_winner');
   const toss = match.markets.find((m) => m.type === 'toss_winner');
   const fancy = match.markets.filter((m) => m.type === 'fancy');
-  const scoreRow = (team: string, score: Match['scoreA']) => (
-    <div className="flex items-center justify-between gap-3 rounded-xl bg-white/10 px-4 py-3">
-      <span className="min-w-0 truncate font-bold text-white">{team}</span>
-      <span className="shrink-0 text-lg font-black text-white">
-        {score.runs}/{score.wickets}
-        <span className="ml-2 text-sm font-semibold text-blue-200">({score.overs} ov)</span>
-      </span>
-    </div>
-  );
+  const currentScore = match.innings === 2 ? match.scoreB : match.scoreA;
+  const statusText = match.status === 'In-Play' ? 'ACTIVE'
+    : match.status === 'Completed' ? 'COMPLETED' : 'UPCOMING';
   return (
-    <div className="space-y-4 fade-up">
-      <button type="button" className="btn btn-ghost btn-sm -ml-2" onClick={onBack}>
-        ← All Matches
-      </button>
-      <section className="card overflow-hidden">
-        <div className="px-4 py-4" style={{ background: `linear-gradient(135deg, ${COLORS.navy}, ${COLORS.darkBlue})` }}>
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <p className="truncate text-xs font-bold uppercase tracking-wider text-sky-300">{match.league}</p>
-            <span className="flex items-center gap-2 text-xs font-semibold text-blue-100">
-              {match.innings === 2 ? '2nd Innings' : '1st Innings'}
-              <StatusChip status={match.status} />
-            </span>
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <button type="button" onClick={onBack}
+          className="flex items-center gap-1.5 text-[15px] font-bold" style={{ color: COLORS.royal }}>
+          ← All Cricket Matches
+        </button>
+        <p className="truncate text-xs font-semibold text-slate-400">
+          {match.league}{match.tags.length > 0 ? ` · ${match.tags.join(' · ')}` : ''}
+        </p>
+      </div>
+
+      <section className="card p-3" aria-label={`${match.teamA} vs ${match.teamB} score`}>
+        <div className="rounded-xl px-4 py-4" style={{ background: `linear-gradient(135deg, ${COLORS.navy}, ${COLORS.darkBlue})` }}>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-medium text-blue-100">
+              Innings {match.innings} · Over {oversText(currentScore)}
+            </p>
+            <p className="flex items-center gap-1.5 text-xs font-black tracking-wider text-sky-300">
+              {match.status === 'In-Play' && <span className="live-dot inline-block h-2 w-2 rounded-full bg-emerald-400" />}
+              {statusText}
+            </p>
           </div>
-          <div className="space-y-2">
-            {scoreRow(match.teamA, match.scoreA)}
-            {scoreRow(match.teamB, match.scoreB)}
+          <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+            {[
+              { team: match.teamA, score: match.scoreA },
+              { team: match.teamB, score: match.scoreB },
+            ].map((row) => (
+              <div key={row.team} className="flex items-center justify-between gap-3 rounded-xl bg-white/10 px-4 py-3 ring-1 ring-white/10">
+                <span className="min-w-0">
+                  <span className="block text-[11px] font-bold tracking-wider text-blue-200">{teamInitials(row.team)}</span>
+                  <span className="block truncate text-[15px] font-bold text-white">{row.team}</span>
+                </span>
+                <span className="shrink-0 text-right">
+                  <span className="block text-2xl font-black leading-none text-white">
+                    {row.score.runs}/{row.score.wickets}
+                  </span>
+                  <span className="mt-1 block text-[11px] font-semibold text-blue-200">
+                    {Number(row.score.overs) > 0 ? `${oversText(row.score)} ov` : 'Yet to bat'}
+                  </span>
+                </span>
+              </div>
+            ))}
           </div>
         </div>
-        {mw && <FixedMarket match={match} market={mw} onOdds={onOdds} slipProps={slipProps} />}
-        {toss && <FixedMarket match={match} market={toss} onOdds={onOdds} slipProps={slipProps} />}
-        <FancyMarkets match={match} markets={fancy} onOdds={onOdds} slipProps={slipProps} showAll />
       </section>
+
+      {mw && <MarketSection match={match} market={mw} onOdds={onOdds} slipCtx={slipCtx} variant="detail" />}
+      {toss && <MarketSection match={match} market={toss} onOdds={onOdds} slipCtx={slipCtx} variant="detail" />}
+      <SessionSection match={match} innings={1} markets={fancy} onOdds={onOdds} slipCtx={slipCtx} variant="detail" />
+      <SessionSection match={match} innings={2} markets={fancy} onOdds={onOdds} slipCtx={slipCtx} variant="detail" />
+      {!mw && !toss && fancy.length === 0 && (
+        <EmptyState icon="cricket" title="No markets available"
+          body="Markets for this match are not open right now." />
+      )}
     </div>
   );
 }
@@ -652,7 +832,7 @@ function MyBetsView({ bets, loading, error, onRetry, goCricket }: {
             {bets.map((b) => (
               <tr key={b.id}>
                 <td className="font-semibold text-slate-800">{b.matchLabel}</td>
-                <td>{b.marketName}{b.runsLine != null ? <span className="block text-xs font-semibold text-slate-500">{b.runsLine} Runs</span> : null}</td>
+                <td>{b.marketName}</td>
                 <td>{b.selectionLabel}</td>
                 <td>
                   <span className="chip" style={{
@@ -664,7 +844,7 @@ function MyBetsView({ bets, loading, error, onRetry, goCricket }: {
                 <td>{inr(b.stakePaise)}</td>
                 <td className="text-red-600">{inr(b.liabilityPaise)}</td>
                 <td style={{ color: COLORS.emerald }} className="font-semibold">
-                  {inr(b.stakePaise + b.potentialProfitPaise)}
+                  {inr(b.liabilityPaise + b.potentialProfitPaise)}
                 </td>
                 <td><StatusChip status={b.status} /></td>
                 <td className="whitespace-nowrap text-slate-500">{fmtDate(b.createdAt)}</td>
@@ -1126,7 +1306,6 @@ export default function App() {
   const [notifications, setNotifications] = React.useState<AppNotification[]>([]);
   const [markingRead, setMarkingRead] = React.useState(false);
   const [view, setView] = React.useState<View>('cricket');
-  const [selectedMatchId, setSelectedMatchId] = React.useState<string | null>(null);
   const [previewUser, setPreviewUser] = React.useState(false);
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [slip, setSlip] = React.useState<SlipSelection | null>(null);
@@ -1136,6 +1315,7 @@ export default function App() {
   const [filter, setFilter] = React.useState<(typeof FILTERS)[number]>('All');
   const [collapsedLeagues, setCollapsedLeagues] = React.useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = React.useState('');
+  const [selectedMatchId, setSelectedMatchId] = React.useState<string | null>(null);
   const [matchesTick, setMatchesTick] = React.useState(0);
   const [walletTick, setWalletTick] = React.useState(0);
 
@@ -1168,8 +1348,8 @@ export default function App() {
     }
   }, []);
 
-  const fetchBets = React.useCallback(async () => {
-    setBetsLoading(true);
+  const fetchBets = React.useCallback(async (silent = false) => {
+    if (!silent) setBetsLoading(true);
     try {
       const data = await get<{ bets: Bet[] }>('/api/bets/mine');
       setBets((data.bets || []).map(normalizeBet));
@@ -1222,7 +1402,7 @@ export default function App() {
     if (type === 'wallet' || type === 'sync') {
       refreshBootstrap().catch(() => undefined);
       setWalletTick((t) => t + 1);
-      if (user) fetchBets();
+      if (user) fetchBets(true);
     }
     if (type === 'announcement' || type === 'settings' || type === 'sync') {
       refreshBootstrap().catch(() => undefined);
@@ -1237,7 +1417,6 @@ export default function App() {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let attempts = 0;
     let closed = false;
-
     const connect = () => {
       if (closed) return;
       source = new EventSource('/api/events');
@@ -1247,9 +1426,7 @@ export default function App() {
         try {
           const data = JSON.parse(event.data) as { type?: string };
           if (data.type) sseHandlerRef.current(data.type);
-        } catch {
-          /* ignore malformed events */
-        }
+        } catch { /* ignore malformed events */ }
       };
       source.onerror = () => {
         if (source) source.close();
@@ -1271,7 +1448,6 @@ export default function App() {
     const needsAuth: View[] = ['mybets', 'wallet', 'settings', 'notifications'];
     setDrawerOpen(false);
     setSlip(null);
-    if (next !== 'match') setSelectedMatchId(null);
     if (needsAuth.includes(next) && !user) {
       toast('Please log in to continue.', 'info');
       setView('auth');
@@ -1317,12 +1493,13 @@ export default function App() {
       window.scrollTo({ top: 0 });
       return;
     }
-    setSlip((prev) =>
+    setSlip((prev) => (
       prev && prev.market.id === selection.market.id
-        && prev.selection.key === selection.selection.key && prev.side === selection.side
+        && prev.selection.key === selection.selection.key
+        && prev.side === selection.side
         ? null
-        : selection,
-    );
+        : selection
+    ));
   };
 
   const openMatch = (match: Match) => {
@@ -1330,19 +1507,6 @@ export default function App() {
     setSelectedMatchId(match.id);
     setView('match');
     window.scrollTo({ top: 0 });
-  };
-
-  const slipProps: SlipPanelProps = {
-    slip,
-    settings,
-    balancePaise: user?.balancePaise ?? 0,
-    onClose: () => setSlip(null),
-    toast,
-    onPlaced: (updated) => {
-      if (updated) setUser(updated);
-      refreshBootstrap().catch(() => undefined);
-      fetchBets();
-    },
   };
 
   const markAllRead = async () => {
@@ -1395,6 +1559,15 @@ export default function App() {
     !q || m.league.toLowerCase().includes(q) || m.teamA.toLowerCase().includes(q) || m.teamB.toLowerCase().includes(q),
   );
 
+  const allMatchesList = visibleMatches
+    .filter((m) => !q || m.league.toLowerCase().includes(q)
+      || m.teamA.toLowerCase().includes(q) || m.teamB.toLowerCase().includes(q))
+    .slice()
+    .sort((a, b) => statusRank(a) - statusRank(b));
+  const selectedMatch = selectedMatchId
+    ? matches.find((m) => m.id === selectedMatchId) || null
+    : null;
+
   const toggleLeague = (league: string) =>
     setCollapsedLeagues((prev) => {
       const next = new Set(prev);
@@ -1443,7 +1616,7 @@ export default function App() {
   const tabToggle = (
     <div className="grid grid-cols-2 rounded-xl bg-white p-1 shadow-sm ring-1 ring-slate-200">
       {(['Fancy', 'Fixed'] as TabMode[]).map((t) => (
-        <button key={t} type="button" onClick={() => { setTab(t); setSlip(null); }}
+        <button key={t} type="button" onClick={() => setTab(t)}
           className="rounded-lg py-2.5 text-sm font-black uppercase tracking-wider transition"
           style={tab === t
             ? { background: `linear-gradient(135deg, ${COLORS.royal}, ${COLORS.primary})`, color: '#fff' }
@@ -1456,7 +1629,7 @@ export default function App() {
 
   const drawerItems: { label: string; icon: string; action: () => void; active?: boolean }[] = [
     { label: 'Home', icon: 'home', action: () => go('cricket'), active: view === 'cricket' },
-    { label: 'Matches', icon: 'trophy', action: () => go('search'), active: view === 'search' || view === 'match' },
+    { label: 'Matches', icon: 'trophy', action: () => go('matches'), active: view === 'matches' || view === 'match' },
     { label: 'My Bets', icon: 'list', action: () => go('mybets'), active: view === 'mybets' },
     { label: 'Wallet', icon: 'wallet', action: () => go('wallet'), active: view === 'wallet' },
     { label: 'Profile', icon: 'user', action: () => go('settings'), active: view === 'settings' },
@@ -1467,18 +1640,31 @@ export default function App() {
       : { label: 'Login / Sign Up', icon: 'login', action: () => go('auth'), active: view === 'auth' },
   ];
 
-  const bottomNav: { label: string; icon: string; target: View }[] = [
-    { label: 'Home', icon: 'home', target: 'cricket' },
-    { label: 'Matches', icon: 'trophy', target: 'search' },
-    { label: 'My Bets', icon: 'list', target: 'mybets' },
-    { label: 'Wallet', icon: 'wallet', target: 'wallet' },
-    { label: 'Profile', icon: 'user', target: 'settings' },
+  const bottomNav: { label: string; icon: string; target: View; active: boolean }[] = [
+    { label: 'Home', icon: 'home', target: 'cricket', active: view === 'cricket' },
+    { label: 'Matches', icon: 'trophy', target: 'matches', active: view === 'matches' || view === 'match' || view === 'search' },
+    { label: 'My Bets', icon: 'list', target: 'mybets', active: view === 'mybets' },
+    { label: 'Wallet', icon: 'wallet', target: 'wallet', active: view === 'wallet' },
+    { label: 'Profile', icon: 'user', target: 'settings', active: view === 'settings' },
   ];
+
+  const slipCtx: SlipContext = {
+    slip,
+    settings,
+    balancePaise: user?.balancePaise ?? 0,
+    onClose: () => setSlip(null),
+    onPlaced: (updated) => {
+      if (updated) setUser(updated);
+      refreshBootstrap().catch(() => undefined);
+      fetchBets();
+    },
+    toast,
+  };
 
   return (
     <div className="min-h-dvh" style={{ background: COLORS.bg }}>
       {/* header */}
-      <header className="sticky top-0 z-40 bg-white shadow-sm">
+      <header className="sticky top-0 z-40 bg-white pt-safe shadow-sm">
         <div className="mx-auto flex max-w-6xl items-center gap-2 px-3 py-2.5 sm:px-4">
           <button type="button" aria-label="Open menu" onClick={() => setDrawerOpen(true)}
             className="rounded-lg p-2 text-slate-700 hover:bg-slate-100">
@@ -1529,6 +1715,7 @@ export default function App() {
             <button type="button" className={`nav-link ${view === 'cricket' ? 'active' : ''}`} onClick={() => go('cricket')}>Cricket</button>
             <button type="button" className={`nav-link ${view === 'search' ? 'active' : ''}`} onClick={() => go('search')}>Search League/Match</button>
             <button type="button" className={`nav-link ${view === 'mybets' ? 'active' : ''}`} onClick={() => go('mybets')}>My Bets</button>
+            <button type="button" className={`nav-link ${view === 'wallet' ? 'active' : ''}`} onClick={() => go('wallet')}>Wallet</button>
             <button type="button" className={`nav-link ${view === 'settings' ? 'active' : ''}`} onClick={() => go('settings')}>Settings</button>
           </div>
         </nav>
@@ -1539,7 +1726,7 @@ export default function App() {
         <button type="button" aria-label="Close menu"
           className={`absolute inset-0 bg-black/50 transition-opacity ${drawerOpen ? 'opacity-100' : 'opacity-0'}`}
           onClick={() => setDrawerOpen(false)} />
-        <aside className={`absolute left-0 top-0 flex h-full w-72 max-w-[85vw] flex-col bg-white shadow-2xl transition-transform duration-300 ${drawerOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        <aside className={`absolute left-0 top-0 flex h-full w-72 max-w-[85vw] flex-col bg-white pb-safe pt-safe shadow-2xl transition-transform duration-300 ${drawerOpen ? 'translate-x-0' : '-translate-x-full'}`}>
           <div className="flex items-center justify-between px-4 py-4" style={{ background: COLORS.navy }}>
             <Logo light size={38} />
             <button type="button" aria-label="Close menu" onClick={() => setDrawerOpen(false)}
@@ -1572,7 +1759,7 @@ export default function App() {
         </aside>
       </div>
 
-      <main className="mx-auto w-full max-w-6xl px-3 pb-28 pt-4 sm:px-4 lg:pb-12">
+      <main className="mx-auto w-full max-w-6xl px-3 pb-28 pt-4 sm:px-4 md:pb-12">
         {settings.announcement && view !== 'auth' && (
           <div className="mb-4 flex items-start gap-2.5 rounded-xl px-4 py-3 text-sm font-medium text-white shadow-sm fade-up"
             style={{ background: `linear-gradient(90deg, ${COLORS.royal}, ${COLORS.primary})` }}>
@@ -1584,7 +1771,7 @@ export default function App() {
         {view === 'cricket' && (
           <div className="space-y-4">
             {tabToggle}
-            <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 pb-0.5 sm:mx-0 sm:px-0">
+            <div className="flex flex-wrap gap-2 pb-0.5">
               {FILTERS.map((f) => (
                 <button key={f} type="button" onClick={() => setFilter(f)}
                   className={`filter-chip ${filter === f ? 'active' : ''}`}>{f}</button>
@@ -1614,7 +1801,7 @@ export default function App() {
                       </button>
                       {!collapsed && (
                         <div className="mt-3 grid gap-3 lg:grid-cols-2">
-                          {group.map((m) => <MatchCard key={m.id} match={m} mode={tab} onOdds={onOdds} onOpen={openMatch} slipProps={slipProps} />)}
+                          {group.map((m) => <MatchCard key={m.id} match={m} mode={tab} onOdds={onOdds} onOpen={openMatch} slipCtx={slipCtx} />)}
                         </div>
                       )}
                     </section>
@@ -1631,7 +1818,7 @@ export default function App() {
               <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">
                 <Icon name="search" size={19} />
               </span>
-              <input className="input py-3 pl-11 text-base" placeholder="Search by league or team name…"
+              <input aria-label="Search league or match" className="input py-3 pl-11 text-base" placeholder="Search by league or team name…"
                 value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} autoFocus />
               {searchQuery && (
                 <button type="button" aria-label="Clear search" onClick={() => setSearchQuery('')}
@@ -1649,27 +1836,54 @@ export default function App() {
                   action={<button type="button" className="btn btn-royal" onClick={() => setSearchQuery('')}>Clear Search</button>} />
               ) : (
                 <div className="grid gap-3 lg:grid-cols-2">
-                  {searchResults.map((m) => <MatchCard key={m.id} match={m} mode={tab} onOdds={onOdds} onOpen={openMatch} slipProps={slipProps} />)}
+                  {searchResults.map((m) => <MatchCard key={m.id} match={m} mode={tab} onOdds={onOdds} onOpen={openMatch} slipCtx={slipCtx} />)}
                 </div>
               )}
           </div>
         )}
 
-        {view === 'match' && (() => {
-          const selected = visibleMatches.find((m) => m.id === selectedMatchId)
-            || matches.find((m) => m.id === selectedMatchId);
-          if (!selected) {
-            return (
+        {view === 'matches' && (
+          <div className="space-y-4">
+            <h2 className="text-xl font-black" style={{ color: COLORS.navy }}>Matches</h2>
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">
+                <Icon name="search" size={19} />
+              </span>
+              <input aria-label="Search league or match" className="input py-3 pl-11 text-base" placeholder="Search League or Match…"
+                value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
+              {searchQuery && (
+                <button type="button" aria-label="Clear search" onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-slate-400 hover:bg-slate-100">
+                  <Icon name="close" size={17} />
+                </button>
+              )}
+            </div>
+            {matchesLoading ? <SkeletonCards count={3} />
+              : matchesError ? <ErrorState message={matchesError} onRetry={() => fetchMatches()} />
+              : allMatchesList.length === 0 ? (
+                <EmptyState icon="cricket" title="No matches available"
+                  body={searchQuery ? `Nothing matches “${searchQuery}”. Try another league or team.` : 'No matches are available right now. Check back soon.'}
+                  action={<button type="button" className="btn btn-royal" onClick={() => { setSearchQuery(''); fetchMatches(); }}>Show All Matches</button>} />
+              ) : (
+                <div className="grid gap-3 lg:grid-cols-2">
+                  {allMatchesList.map((m) => (
+                    <MatchCard key={m.id} match={m} mode="Fixed" onOdds={onOdds} onOpen={openMatch} slipCtx={slipCtx} />
+                  ))}
+                </div>
+              )}
+          </div>
+        )}
+
+        {view === 'match' && (
+          matchesLoading && !selectedMatch ? <SkeletonCards count={3} />
+            : selectedMatch ? (
+              <MatchDetail match={selectedMatch} onBack={() => go('matches')} onOdds={onOdds} slipCtx={slipCtx} />
+            ) : (
               <EmptyState icon="cricket" title="Match not available"
-                body="This match may have been removed or hidden."
-                action={<button type="button" className="btn btn-royal" onClick={() => go('search')}>All Matches</button>} />
-            );
-          }
-          return (
-            <MatchDetail match={selected} onOdds={onOdds} slipProps={slipProps}
-              onBack={() => go('search')} />
-          );
-        })()}
+                body="This match is no longer available."
+                action={<button type="button" className="btn btn-royal" onClick={() => go('matches')}>All Cricket Matches</button>} />
+            )
+        )}
 
         {view === 'mybets' && user && (
           <div className="space-y-4">
@@ -1711,15 +1925,15 @@ export default function App() {
         )}
       </main>
 
-      <footer className="hidden pb-8 text-center text-xs text-slate-400 lg:block">
+      <footer className="hidden pb-8 text-center text-xs text-slate-400 md:block">
         MEGA BOOK · Cricket Exchange · Play responsibly. 18+ only.
       </footer>
 
       {/* mobile bottom nav */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/97 shadow-[0_-2px_12px_rgba(11,28,51,0.08)] backdrop-blur lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-safe shadow-[0_-2px_12px_rgba(11,28,51,0.08)] backdrop-blur md:hidden">
         <div className="grid grid-cols-5">
           {bottomNav.map((item) => {
-            const active = view === item.target || (item.target === 'search' && view === 'match');
+            const active = item.active;
             return (
               <button key={item.label} type="button" onClick={() => go(item.target)}
                 className="flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold"
@@ -1736,7 +1950,7 @@ export default function App() {
       {user?.role === 'admin' && previewUser && (
         <button type="button"
           onClick={() => { setPreviewUser(false); setView('admin'); window.scrollTo({ top: 0 }); }}
-          className="btn btn-navy fixed bottom-24 right-4 z-50 rounded-full px-5 py-3 shadow-xl md:bottom-6">
+          className="btn btn-navy fixed bottom-safe-offset-24 right-4 z-50 rounded-full px-5 py-3 shadow-xl md:bottom-6">
           <Icon name="shield" size={18} /> Return to Admin
         </button>
       )}

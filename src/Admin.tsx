@@ -1,12 +1,12 @@
 import React from 'react';
 import { del, errorMessage, get, patch, post, put } from './api';
 import type {
-  ActivityEntry, AdminDashboard, AdminUserDetail, Market, Match, ResetRequest,
-  Selection, Settings, ToastKind, Transaction, User, Withdrawal,
+ActivityEntry, AdminDashboard, AdminUserDetail, Market, Match, ResetRequest,
+Selection, Settings, ToastKind, Transaction, User, Withdrawal,
 } from './types';
 import {
-  COLORS, EmptyState, ErrorState, Field, Icon, LoadingBlock, Logo, Spinner,
-  StatusChip, fmtDate, inr, normalizeBet, pts, type ConfirmState,
+COLORS, EmptyState, ErrorState, Field, Icon, LoadingBlock, Logo, Spinner,
+StatusChip, fmtDate, inr, normalizeBet, pts, type ConfirmState,
 } from './ui';
 
 interface AdminProps {
@@ -49,6 +49,14 @@ const STANDARD_LEAGUES = [
 const TAG_OPTIONS = ['Today', 'Early', 'Champion', 'Other Competitions'];
 const MATCH_STATUSES = ['In-Play', 'Upcoming', 'Completed'];
 const MARKET_STATUSES = ['active', 'suspended', 'locked', 'settled'];
+const SESSION_MILESTONES = [1, 6, 10, 15, 20];
+const DEFAULT_SESSION_RUNS: Record<number, number> = {
+  1: 8,
+  6: 48,
+  10: 78,
+  15: 118,
+  20: 162,
+};
 
 function SectionHeader({ title, sub }: { title: string; sub?: string }) {
   return (
@@ -61,12 +69,12 @@ function SectionHeader({ title, sub }: { title: string; sub?: string }) {
 
 function StatCard({ icon, label, value, accent }: { icon: string; label: string; value: string; accent: string }) {
   return (
-    <div className="card flex items-center gap-3.5 p-4">
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white" style={{ background: accent }}>
+    <div className="card flex items-center gap-2.5 p-3.5">
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white" style={{ background: accent }}>
         <Icon name={icon} size={22} />
       </span>
       <div className="min-w-0">
-        <p className="truncate text-[11px] font-bold uppercase tracking-wider text-slate-400">{label}</p>
+        <p className="text-[10px] font-bold uppercase leading-tight tracking-wide text-slate-400">{label}</p>
         <p className="truncate text-lg font-black" style={{ color: COLORS.navy }}>{value}</p>
       </div>
     </div>
@@ -99,7 +107,7 @@ function MarketEditor({ market, kind, toast, onSaved }: {
 }) {
   const [selections, setSelections] = React.useState<Selection[]>(market.selections);
   const [status, setStatus] = React.useState<string>(market.status);
-  const [runsLine, setRunsLine] = React.useState<string>(market.runsLine != null ? String(market.runsLine) : '');
+  const [runs, setRuns] = React.useState<string>(market.runsLine > 0 ? String(market.runsLine) : '');
   const [dirty, setDirty] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
 
@@ -107,7 +115,7 @@ function MarketEditor({ market, kind, toast, onSaved }: {
     if (!dirty) {
       setSelections(market.selections);
       setStatus(market.status);
-      setRunsLine(market.runsLine != null ? String(market.runsLine) : '');
+      setRuns(market.runsLine > 0 ? String(market.runsLine) : '');
     }
   }, [market, dirty]);
 
@@ -117,14 +125,22 @@ function MarketEditor({ market, kind, toast, onSaved }: {
   };
 
   const save = async () => {
+    const runsLine = parseInt(runs, 10);
+    if (kind === 'fancy' && (!Number.isInteger(runsLine) || runsLine < 1 || runsLine > 1000)) {
+      toast('Enter session runs between 1 and 1000.', 'error');
+      return;
+    }
     setSaving(true);
     try {
       await patch(`/api/admin/markets/${market.id}`, {
         status,
         selections,
-        ...(kind === 'fancy' ? { runsLine: parseInt(runsLine, 10) } : {}),
+        ...(kind === 'fancy' ? { runsLine } : {}),
       });
-      toast(`${market.name} updated.`, 'success');
+      toast(
+        kind === 'fancy' ? `${market.name} updated — ${runsLine} runs.` : `${market.name} updated.`,
+        'success',
+      );
       setDirty(false);
       onSaved();
     } catch (err) {
@@ -140,9 +156,9 @@ function MarketEditor({ market, kind, toast, onSaved }: {
       <input
         className="input px-2 py-1.5 text-center font-bold" type="number" step="0.01" min="0"
         style={{ background: bg }}
-        value={selections[idx][field] || ''}
+        value={selections[idx]?.[field] || ''}
         onChange={(e) => setRatio(idx, field, e.target.value)}
-        aria-label={`${selections[idx].label} ${label} ratio`}
+        aria-label={`${selections[idx]?.label ?? 'Selection'} ${label} ratio`}
       />
     </label>
   );
@@ -152,8 +168,8 @@ function MarketEditor({ market, kind, toast, onSaved }: {
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <h4 className="flex-1 text-sm font-bold text-slate-800">
           {market.name}
-          {kind === 'fancy' && market.milestone ? (
-            <span className="ml-2 font-medium text-slate-500">{market.milestone} Over</span>
+          {kind === 'fancy' && market.runsLine > 0 ? (
+            <span className="ml-2 font-black" style={{ color: COLORS.royal }}>{market.runsLine} Runs</span>
           ) : null}
         </h4>
         <StatusChip status={market.status} />
@@ -165,15 +181,18 @@ function MarketEditor({ market, kind, toast, onSaved }: {
       <div className="space-y-2.5">
         {selections.map((sel, idx) => (
           <div key={sel.key} className="flex items-end gap-2">
-            <span className="w-28 shrink-0 truncate pb-2 text-sm font-semibold text-slate-700 sm:w-40">{sel.label}</span>
+            <span className="w-24 shrink-0 truncate pb-2 text-sm font-semibold text-slate-700 sm:w-40">
+              {kind === 'fancy' ? `${market.milestone ?? ''} Over` : sel.label}
+            </span>
             {kind === 'fancy' && (
-              <label className="flex-1">
+              <label className="w-[4.6rem] shrink-0">
                 <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">Runs</span>
                 <input
-                  className="input px-2 py-1.5 text-center font-bold" type="number" step="1" min="1" max="1000"
-                  value={runsLine}
-                  onChange={(e) => { setRunsLine(e.target.value); setDirty(true); }}
-                  aria-label={`${market.name} session runs line`}
+                  className="input px-2 py-1.5 text-center font-black" type="number" step="1" min="1" max="1000"
+                  inputMode="numeric" placeholder="Runs"
+                  value={runs}
+                  onChange={(e) => { setRuns(e.target.value); setDirty(true); }}
+                  aria-label={`${market.name} session runs`}
                 />
               </label>
             )}
@@ -185,7 +204,12 @@ function MarketEditor({ market, kind, toast, onSaved }: {
       <div className="mt-3 flex justify-end gap-2">
         {dirty && (
           <button type="button" className="btn btn-ghost btn-sm"
-            onClick={() => { setSelections(market.selections); setStatus(market.status); setRunsLine(market.runsLine != null ? String(market.runsLine) : ''); setDirty(false); }}>
+            onClick={() => {
+              setSelections(market.selections);
+              setStatus(market.status);
+              setRuns(market.runsLine > 0 ? String(market.runsLine) : '');
+              setDirty(false);
+            }}>
             Reset
           </button>
         )}
@@ -491,18 +515,23 @@ export default function AdminPanel(props: AdminProps) {
 
   const [addForm, setAddForm] = React.useState({ league: '', teamA: '', teamB: '', category: 'Both', status: 'Upcoming' });
   const [addTags, setAddTags] = React.useState<string[]>(['Today']);
-  const [addSessionRuns, setAddSessionRuns] = React.useState<{ first: string[]; second: string[] }>({
-    first: ['8', '48', '78', '118', '162'],
-    second: ['8', '48', '78', '118', '162'],
-  });
   const [adding, setAdding] = React.useState(false);
+  const [addSessionRuns, setAddSessionRuns] = React.useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {};
+    [1, 2].forEach((inn) => SESSION_MILESTONES.forEach((ov) => {
+      init[`${inn}-${ov}`] = String(DEFAULT_SESSION_RUNS[ov] ?? '');
+    }));
+    return init;
+  });
+  const [sessionRunsEdits, setSessionRunsEdits] = React.useState<Record<string, string>>({});
+  const [savingRunsId, setSavingRunsId] = React.useState('');
 
   const [editMatchId, setEditMatchId] = React.useState('');
   const [scoreMatchId, setScoreMatchId] = React.useState('');
   const [matchBusy, setMatchBusy] = React.useState('');
 
   const [ratioEdits, setRatioEdits] = React.useState<Record<string, Selection[]>>({});
-  const [runsEdits, setRunsEdits] = React.useState<Record<string, string>>({});
+  const [ratioRunsEdits, setRatioRunsEdits] = React.useState<Record<string, string>>({});
   const [applyingRatios, setApplyingRatios] = React.useState(false);
 
   const [resultMatchId, setResultMatchId] = React.useState('');
@@ -668,14 +697,6 @@ export default function AdminPanel(props: AdminProps) {
         matches.forEach((m) => m.markets.forEach((mk) => { init[mk.id] = mk.selections.map((s) => ({ ...s })); }));
         return init;
       });
-      setRunsEdits((prev) => {
-        if (Object.keys(prev).length > 0) return prev;
-        const init: Record<string, string> = {};
-        matches.forEach((m) => m.markets.forEach((mk) => {
-          if (mk.type === 'fancy') init[mk.id] = mk.runsLine != null ? String(mk.runsLine) : '';
-        }));
-        return init;
-      });
     }
   }, [section, matches]);
 
@@ -787,7 +808,7 @@ export default function AdminPanel(props: AdminProps) {
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
               <Icon name="search" size={17} />
             </span>
-            <input className="input pl-10" placeholder="Search by name or mobile…"
+            <input aria-label="Search users by name or mobile" className="input pl-10" placeholder="Search by name or mobile…"
               value={userSearch} onChange={(e) => setUserSearch(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') searchUsers(userSearch); }} />
           </div>
@@ -830,17 +851,17 @@ export default function AdminPanel(props: AdminProps) {
             <p className="px-5 py-8 text-center text-sm text-slate-500">No users found for this search.</p>
           ) : (
             <div className="table-wrap">
-              <table className="tbl min-w-[720px]">
-                <thead><tr><th>Name</th><th>Mobile</th><th>Balance</th><th>KYC</th><th>Status</th><th>Joined</th><th /></tr></thead>
+              <table className="tbl min-w-[560px]">
+                <thead><tr><th>Name</th><th>Mobile</th><th>Balance</th><th>KYC</th><th>Status</th><th className="hidden md:table-cell">Joined</th><th /></tr></thead>
                 <tbody>
                   {usersList.map((u) => (
                     <tr key={u.id} className={selectedUserId === u.id ? 'bg-blue-50/70' : ''}>
                       <td className="font-semibold text-slate-800">{u.fullName}{u.role === 'admin' && <span className="chip ml-2" style={{ background: COLORS.navy, color: '#fff' }}>Admin</span>}</td>
                       <td>{u.countryCode} {u.mobile}</td>
                       <td className="font-semibold">{inr(u.balancePaise)}</td>
-                      <td><StatusChip status={u.kycStatus || 'Not submitted'} /></td>
+                      <td><StatusChip status={(u.kycStatus || 'Not submitted').replace(/_/g, ' ')} /></td>
                       <td><StatusChip status={u.active ? 'Active' : 'Inactive'} /></td>
-                      <td className="whitespace-nowrap text-slate-500">{fmtDate(u.createdAt)}</td>
+                      <td className="hidden whitespace-nowrap text-slate-500 md:table-cell">{fmtDate(u.createdAt)}</td>
                       <td>
                         <button type="button" className="btn btn-outline btn-sm"
                           onClick={() => { setSelectedUserId(u.id); loadUserDetail(u.id); }}>
@@ -915,7 +936,7 @@ export default function AdminPanel(props: AdminProps) {
 
               <h4 className="mt-6 font-bold" style={{ color: COLORS.navy }}>Reset Password</h4>
               <div className="mt-3 flex flex-wrap gap-2">
-                <input className="input max-w-xs" type="text" placeholder="New password for this user"
+                <input aria-label="New password for this user" className="input max-w-xs" type="text" placeholder="New password for this user"
                   value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} />
                 <button type="button" className="btn btn-royal"
                   onClick={() => {
@@ -996,15 +1017,22 @@ export default function AdminPanel(props: AdminProps) {
       toast('League and both team names are required.', 'error');
       return;
     }
+    const sessionRuns = [1, 2].flatMap((innings) =>
+      SESSION_MILESTONES.map((milestone) => ({
+        innings,
+        milestone,
+        runs: parseInt(addSessionRuns[`${innings}-${milestone}`] || '', 10),
+      })),
+    );
+    if (sessionRuns.some((r) => !Number.isInteger(r.runs) || r.runs < 1 || r.runs > 1000)) {
+      toast('Enter session runs (1–1000) for every over in both innings.', 'error');
+      return;
+    }
     setAdding(true);
     try {
       await post('/api/admin/matches', {
         league: addForm.league.trim(), teamA: addForm.teamA.trim(), teamB: addForm.teamB.trim(),
-        category: addForm.category, tags: addTags, status: addForm.status,
-        sessionRuns: {
-          first: addSessionRuns.first.map((v) => parseInt(v, 10)),
-          second: addSessionRuns.second.map((v) => parseInt(v, 10)),
-        },
+        category: addForm.category, tags: addTags, status: addForm.status, sessionRuns,
       });
       toast('Match added. Match Winner, Toss Winner and Fancy markets were created automatically.', 'success');
       setAddForm((f) => ({ ...f, teamA: '', teamB: '' }));
@@ -1043,42 +1071,44 @@ export default function AdminPanel(props: AdminProps) {
             </select>
           </Field>
         </div>
-        <div className="mt-4">
-          <Field label="Tags"><TagsPicker tags={addTags} setTags={setAddTags} /></Field>
-        </div>
-        <div className="mt-5">
-          <p className="label">Session Runs</p>
-          <p className="mb-2 text-sm text-slate-500">
-            Runs line for each session. BACK wins when the total reaches these runs; LAY wins below them.
-            You can change runs and BACK/LAY ratios later in Fancy Sessions.
+        <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+          <h3 className="text-sm font-black" style={{ color: COLORS.navy }}>Session Runs</h3>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Enter runs for each over session. BACK / LAY ratios are set in the Fancy sections,
+            and runs can be changed any time after adding.
           </p>
-          {([['first', 'First Innings'], ['second', 'Second Innings']] as const).map(([inn, label]) => (
-            <div key={inn} className="mb-3">
-              <p className="mb-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">{label}</p>
+          {[1, 2].map((inn) => (
+            <div key={inn} className="mt-3">
+              <p className="mb-2 text-xs font-bold uppercase tracking-wider" style={{ color: COLORS.royal }}>
+                {inn === 1 ? 'First Innings' : 'Second Innings'}
+              </p>
               <div className="grid grid-cols-5 gap-2">
-                {[1, 6, 10, 15, 20].map((milestone, i) => (
-                  <label key={milestone} className="block">
-                    <span className="mb-1 block text-center text-[11px] font-bold text-slate-500">{milestone} Over</span>
+                {SESSION_MILESTONES.map((ov) => (
+                  <label key={ov} className="block">
+                    <span className="mb-1 block text-center text-[11px] font-bold text-slate-500">{ov} Over</span>
                     <input
-                      className="input px-1 py-2 text-center font-bold" type="number" min="1" max="1000" step="1"
-                      value={addSessionRuns[inn][i]}
-                      aria-label={`${label} ${milestone} over session runs`}
-                      onChange={(e) => setAddSessionRuns((prev) => ({
-                        ...prev,
-                        [inn]: prev[inn].map((v, j) => (j === i ? e.target.value : v)),
-                      }))}
+                      className="input px-1 py-1.5 text-center font-black" type="number" step="1" min="1" max="1000"
+                      inputMode="numeric" placeholder="Runs"
+                      value={addSessionRuns[`${inn}-${ov}`] || ''}
+                      onChange={(e) => setAddSessionRuns((prev) => ({ ...prev, [`${inn}-${ov}`]: e.target.value }))}
+                      aria-label={`${inn === 1 ? 'First' : 'Second'} innings ${ov} over session runs`}
                     />
+                    <span className="mt-0.5 block text-center text-[10px] font-semibold text-slate-400">runs</span>
                   </label>
                 ))}
               </div>
             </div>
           ))}
         </div>
+        <div className="mt-4">
+          <Field label="Tags"><TagsPicker tags={addTags} setTags={setAddTags} /></Field>
+        </div>
         <button type="button" className="btn btn-emerald mt-5" onClick={submitAddMatch} disabled={adding}>
           {adding ? <Spinner size={16} color="#fff" /> : <Icon name="plus" size={16} />} Add Match
         </button>
         <p className="mt-3 text-sm text-slate-500">
-          After adding, set ratios in Match Winner / Toss Winner / Fancy sections and manage scores live.
+          After adding, set BACK / LAY ratios in Match Winner / Toss Winner / Fancy sections.
+          Session runs can be changed in Fancy Sessions, First Innings, Second Innings or Ratio Management.
         </p>
       </div>
     </div>
@@ -1262,9 +1292,36 @@ export default function AdminPanel(props: AdminProps) {
   );
 
   /* ---------- 9. Fancy Sessions overview ---------- */
+  const setMarketStatus = async (market: Market, status: string) => {
+    try {
+      await patch(`/api/admin/markets/${market.id}`, { status });
+      toast(`${market.name} is now ${status}.`, 'success');
+      fetchMatches();
+    } catch (err) { toast(errorMessage(err), 'error'); }
+  };
+
+  const saveSessionRuns = async (market: Market) => {
+    const runsLine = parseInt(sessionRunsEdits[market.id] ?? String(market.runsLine || ''), 10);
+    if (!Number.isInteger(runsLine) || runsLine < 1 || runsLine > 1000) {
+      toast('Enter session runs between 1 and 1000.', 'error');
+      return;
+    }
+    setSavingRunsId(market.id);
+    try {
+      await patch(`/api/admin/markets/${market.id}`, { runsLine });
+      toast(`${market.name} runs changed to ${runsLine}.`, 'success');
+      setSessionRunsEdits((prev) => {
+        const next = { ...prev };
+        delete next[market.id];
+        return next;
+      });
+      fetchMatches();
+    } catch (err) { toast(errorMessage(err), 'error'); } finally { setSavingRunsId(''); }
+  };
+
   const renderFancySessions = () => (
     <div className="fade-up">
-      <SectionHeader title="Fancy Sessions" sub="Edit session runs lines and BACK/LAY ratios for every match, and open, suspend or lock each session." />
+      <SectionHeader title="Fancy Sessions" sub="Session runs with BACK / LAY ratios. Change runs here and save — users see the new runs immediately." />
       {matchesGate(
         <div className="space-y-4">
           {matches.map((m) => {
@@ -1281,13 +1338,53 @@ export default function AdminPanel(props: AdminProps) {
                 {fancy.length === 0 ? (
                   <p className="px-5 py-5 text-sm text-slate-500">No fancy markets for this match.</p>
                 ) : (
-                  <div className="grid gap-3 p-4 lg:grid-cols-2">
-                    {fancy
-                      .slice()
-                      .sort((a, b) => a.innings - b.innings || (a.milestone || 0) - (b.milestone || 0))
-                      .map((mk) => (
-                        <MarketEditor key={mk.id} market={mk} kind="fancy" toast={toast} onSaved={fetchMatches} />
-                      ))}
+                  <div className="table-wrap mt-2">
+                    <table className="tbl min-w-[760px]">
+                      <thead><tr><th>Innings</th><th>Session</th><th>Runs</th><th>BACK</th><th>LAY</th><th>Status</th><th>Control</th></tr></thead>
+                      <tbody>
+                        {fancy
+                          .slice()
+                          .sort((a, b) => a.innings - b.innings || (a.milestone || 0) - (b.milestone || 0))
+                          .map((mk) => (
+                            <tr key={mk.id}>
+                              <td>{mk.innings === 2 ? 'Second' : 'First'}</td>
+                              <td className="font-medium">
+                                {mk.milestone ? `${mk.milestone} Over` : mk.name}
+                                <span className="block text-xs font-normal text-slate-500">{mk.name}</span>
+                              </td>
+                              <td>
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    className="input w-20 px-2 py-1.5 text-center font-black" type="number" step="1" min="1" max="1000"
+                                    inputMode="numeric" placeholder="Runs"
+                                    value={sessionRunsEdits[mk.id] ?? (mk.runsLine > 0 ? String(mk.runsLine) : '')}
+                                    onChange={(e) => setSessionRunsEdits((prev) => ({ ...prev, [mk.id]: e.target.value }))}
+                                    aria-label={`${mk.name} session runs`}
+                                  />
+                                  <button type="button" className="btn btn-royal btn-sm"
+                                    disabled={savingRunsId === mk.id || mk.status === 'settled'}
+                                    onClick={() => saveSessionRuns(mk)}>
+                                    {savingRunsId === mk.id ? <Spinner size={13} color="#fff" /> : 'Save'}
+                                  </button>
+                                </div>
+                              </td>
+                              <td className="font-semibold">{(mk.selections[0]?.back || mk.selections[0]?.yes || 0) > 0 ? (mk.selections[0]?.back || mk.selections[0]?.yes || 0).toFixed(2) : '—'}</td>
+                              <td className="font-semibold">{(mk.selections[0]?.lay || mk.selections[0]?.no || 0) > 0 ? (mk.selections[0]?.lay || mk.selections[0]?.no || 0).toFixed(2) : '—'}</td>
+                              <td><StatusChip status={mk.status} /></td>
+                              <td>
+                                <div className="flex gap-1.5">
+                                  <button type="button" className="btn btn-outline btn-sm" disabled={mk.status === 'active'}
+                                    onClick={() => setMarketStatus(mk, 'active')}>Open</button>
+                                  <button type="button" className="btn btn-outline btn-sm" disabled={mk.status === 'suspended'}
+                                    onClick={() => setMarketStatus(mk, 'suspended')}>Suspend</button>
+                                  <button type="button" className="btn btn-outline btn-sm" disabled={mk.status === 'locked'}
+                                    onClick={() => setMarketStatus(mk, 'locked')}>Lock</button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </section>
@@ -1303,7 +1400,7 @@ export default function AdminPanel(props: AdminProps) {
     <div className="fade-up">
       <SectionHeader
         title={innings === 1 ? 'First Innings' : 'Second Innings'}
-        sub="Edit session runs and BACK/LAY ratios per milestone, and open, suspend or lock each session."
+        sub="Enter session runs with BACK / LAY ratios for each over, and open, suspend or lock each session."
       />
       {matchesGate(
         <div className="space-y-4">
@@ -1341,17 +1438,18 @@ export default function AdminPanel(props: AdminProps) {
 
   /* ---------- 12. Ratio Management (bulk) ---------- */
   const changedMarkets = () => {
-    const updates: { marketId: string; selections: Selection[]; runsLine?: number }[] = [];
+    const updates: { marketId: string; runsLine?: number; selections: Selection[] }[] = [];
     matches.forEach((m) => m.markets.forEach((mk) => {
-      const edited = ratioEdits[mk.id] || mk.selections;
-      const runsChanged = mk.type === 'fancy'
-        && runsEdits[mk.id] !== undefined
-        && parseInt(runsEdits[mk.id], 10) !== mk.runsLine;
-      if (JSON.stringify(edited) !== JSON.stringify(mk.selections) || runsChanged) {
+      const edited = ratioEdits[mk.id];
+      const runsEdit = ratioRunsEdits[mk.id];
+      const runsLine = runsEdit !== undefined ? parseInt(runsEdit, 10) : undefined;
+      const runsChanged =
+        mk.type === 'fancy' && runsLine !== undefined && runsLine !== mk.runsLine;
+      if ((edited && JSON.stringify(edited) !== JSON.stringify(mk.selections)) || runsChanged) {
         updates.push({
           marketId: mk.id,
-          selections: edited,
-          ...(runsChanged ? { runsLine: parseInt(runsEdits[mk.id], 10) } : {}),
+          ...(runsChanged ? { runsLine } : {}),
+          selections: edited || mk.selections,
         });
       }
     }));
@@ -1360,18 +1458,22 @@ export default function AdminPanel(props: AdminProps) {
 
   const applyAllRatios = () => {
     const updates = changedMarkets();
-    if (updates.length === 0) { toast('No ratio changes to apply.', 'info'); return; }
+    if (updates.length === 0) { toast('No changes to apply.', 'info'); return; }
+    if (updates.some((u) => u.runsLine !== undefined && (u.runsLine < 1 || u.runsLine > 1000))) {
+      toast('Enter session runs between 1 and 1000.', 'error');
+      return;
+    }
     askConfirm({
-      title: 'Apply All Ratio Changes',
-      body: `Update ratios for ${updates.length} market${updates.length === 1 ? '' : 's'}? New ratios apply to bets placed from now on.`,
+      title: 'Apply All Changes',
+      body: `Update session runs / ratios for ${updates.length} market${updates.length === 1 ? '' : 's'}? New runs and ratios apply to bets placed from now on.`,
       confirmLabel: 'Apply All',
       action: async () => {
         setApplyingRatios(true);
         try {
           await post('/api/admin/markets/bulk-ratios', { updates });
-          toast(`Ratios updated for ${updates.length} market${updates.length === 1 ? '' : 's'}.`, 'success');
+          toast(`Updated ${updates.length} market${updates.length === 1 ? '' : 's'}.`, 'success');
           setRatioEdits({});
-          setRunsEdits({});
+          setRatioRunsEdits({});
           await fetchMatches();
         } catch (err) { toast(errorMessage(err), 'error'); } finally { setApplyingRatios(false); }
       },
@@ -1380,7 +1482,9 @@ export default function AdminPanel(props: AdminProps) {
 
   const setBulkRatio = (marketId: string, idx: number, field: 'back' | 'lay' | 'yes' | 'no', value: string) => {
     setRatioEdits((prev) => {
-      const current = prev[marketId] || [];
+      const fallback =
+        matches.flatMap((m) => m.markets).find((mk) => mk.id === marketId)?.selections || [];
+      const current = prev[marketId] || fallback;
       return {
         ...prev,
         [marketId]: current.map((s, i) => (i === idx ? { ...s, [field]: parseFloat(value) || 0 } : s)),
@@ -1392,15 +1496,15 @@ export default function AdminPanel(props: AdminProps) {
     const pending = changedMarkets().length;
     return (
       <div className="fade-up">
-        <SectionHeader title="Ratio Management" sub="Edit every market ratio and session runs line in one table, then apply all changes together." />
+        <SectionHeader title="Ratio Management" sub="Edit session runs and every BACK / LAY ratio in one table, then apply all changes together." />
         {matchesGate(
           <>
             <div className="card mb-4 flex flex-wrap items-center gap-3 p-4">
               <p className="flex-1 text-sm font-medium text-slate-600">
-                {pending === 0 ? 'No unsaved changes.' : `${pending} market${pending === 1 ? '' : 's'} with unsaved ratio changes.`}
+                {pending === 0 ? 'No unsaved changes.' : `${pending} market${pending === 1 ? '' : 's'} with unsaved changes.`}
               </p>
               <button type="button" className="btn btn-outline" disabled={pending === 0}
-                onClick={() => { setRatioEdits({}); setRunsEdits({}); }}>
+                onClick={() => { setRatioEdits({}); setRatioRunsEdits({}); }}>
                 Discard Changes
               </button>
               <button type="button" className="btn btn-emerald" disabled={pending === 0 || applyingRatios} onClick={applyAllRatios}>
@@ -1418,7 +1522,7 @@ export default function AdminPanel(props: AdminProps) {
                     <StatusChip status={m.status} />
                   </div>
                   <div className="table-wrap mt-2">
-                    <table className="tbl min-w-[720px]">
+                    <table className="tbl min-w-[800px]">
                       <thead><tr><th>Market</th><th>Selection</th><th>Runs</th><th>BACK</th><th>LAY</th><th>Status</th></tr></thead>
                       <tbody>
                         {m.markets.flatMap((mk) => {
@@ -1430,26 +1534,27 @@ export default function AdminPanel(props: AdminProps) {
                                 {mk.name}
                                 {fancy && <span className="block text-xs text-slate-500">{mk.innings === 2 ? '2nd' : '1st'} innings{mk.milestone ? ` · ${mk.milestone} over` : ''}</span>}
                               </td>
-                              <td>{fancy ? `${mk.milestone} Over Session` : sel.label}</td>
+                              <td>{fancy ? `${mk.milestone ?? ''} Over Session` : sel.label}</td>
                               <td>
                                 {fancy ? (
-                                  <input className="input w-24 px-2 py-1.5 text-center font-black" type="number" step="1" min="1" max="1000"
-                                    value={runsEdits[mk.id] ?? (mk.runsLine != null ? String(mk.runsLine) : '')}
-                                    onChange={(e) => setRunsEdits((prev) => ({ ...prev, [mk.id]: e.target.value }))}
-                                    aria-label={`${mk.name} session runs line`} />
-                                ) : <span className="text-slate-400">—</span>}
+                                  <input className="input w-20 px-2 py-1.5 text-center font-black" type="number" step="1" min="1" max="1000"
+                                    inputMode="numeric" placeholder="Runs"
+                                    value={ratioRunsEdits[mk.id] ?? (mk.runsLine > 0 ? String(mk.runsLine) : '')}
+                                    onChange={(e) => setRatioRunsEdits((prev) => ({ ...prev, [mk.id]: e.target.value }))}
+                                    aria-label={`${mk.name} session runs`} />
+                                ) : '—'}
                               </td>
                               <td>
                                 <input className="input w-24 px-2 py-1.5 text-center font-bold" type="number" step="0.01" min="0"
                                   style={{ background: COLORS.back }}
-                                  value={(sel.back ?? sel.yes) || ''}
+                                  value={(sel.back || sel.yes) || ''}
                                   onChange={(e) => setBulkRatio(mk.id, idx, 'back', e.target.value)}
                                   aria-label={`${mk.name} ${sel.label} back`} />
                               </td>
                               <td>
                                 <input className="input w-24 px-2 py-1.5 text-center font-bold" type="number" step="0.01" min="0"
                                   style={{ background: COLORS.lay }}
-                                  value={(sel.lay ?? sel.no) || ''}
+                                  value={(sel.lay || sel.no) || ''}
                                   onChange={(e) => setBulkRatio(mk.id, idx, 'lay', e.target.value)}
                                   aria-label={`${mk.name} ${sel.label} lay`} />
                               </td>
@@ -1479,11 +1584,11 @@ export default function AdminPanel(props: AdminProps) {
     const outcomeLabel = isAll
       ? `ALL bets ${outcome === '__PASS__' ? 'PASS' : 'FAIL'}`
       : resultMarket.type === 'fancy'
-        ? `${outcome} (${resultMarket.milestone} Over · ${resultMarket.runsLine} Runs)`
-        : resultMarket.selections.find((s) => s.key === outcome)?.label || outcome;
+        ? `${outcome} wins (${resultMarket.runsLine} runs)`
+        : `${resultMarket.selections.find((s) => s.key === outcome)?.label || outcome} wins`;
     askConfirm({
       title: 'Confirm Final Result',
-      body: `Settle “${resultMarket.name}” for ${resultMatch?.teamA} vs ${resultMatch?.teamB} with result: ${outcomeLabel}? Winnings and losses are applied to user wallets immediately. This is final and cannot be undone.`,
+      body: `Settle “${resultMarket.name}${resultMarket.type === 'fancy' ? ` · ${resultMarket.runsLine} Runs` : ''}” for ${resultMatch?.teamA} vs ${resultMatch?.teamB} with result: ${outcomeLabel}? Winnings and losses are applied to user wallets immediately. This is final and cannot be undone.`,
       confirmLabel: 'Settle Market',
       danger: true,
       action: async () => {
@@ -1520,7 +1625,7 @@ export default function AdminPanel(props: AdminProps) {
                 <option value="">— Choose a market —</option>
                 {(resultMatch?.markets || []).map((mk) => (
                   <option key={mk.id} value={mk.id}>
-                    {mk.name}{mk.type === 'fancy' ? ` (${mk.innings === 2 ? '2nd' : '1st'} inn${mk.milestone ? `, ${mk.milestone} ov` : ''})` : ''} — {mk.status}
+                    {mk.name}{mk.type === 'fancy' ? ` · ${mk.runsLine} Runs` : ''} — {mk.status}
                   </option>
                 ))}
               </select>
@@ -1536,25 +1641,40 @@ export default function AdminPanel(props: AdminProps) {
                 </p>
               ) : (
                 <div className="grid gap-2.5 sm:grid-cols-2">
-                  {(resultMarket.type === 'fancy'
-                    ? [
-                        { key: 'BACK', label: `BACK — total reaches ${resultMarket.runsLine} runs` },
-                        { key: 'LAY', label: `LAY — total below ${resultMarket.runsLine} runs` },
-                      ]
-                    : resultMarket.selections
-                  ).map((sel) => (
-                    <button key={sel.key} type="button" onClick={() => setOutcome(sel.key)}
-                      className="flex items-center gap-2.5 rounded-xl border-2 px-4 py-3 text-left font-semibold transition"
-                      style={outcome === sel.key
-                        ? { borderColor: COLORS.royal, background: '#EAF2FB', color: COLORS.navy }
-                        : { borderColor: '#E2E8F0', color: '#334155' }}>
-                      <span className="flex h-5 w-5 items-center justify-center rounded-full border-2"
-                        style={{ borderColor: outcome === sel.key ? COLORS.royal : '#CBD5E1', background: outcome === sel.key ? COLORS.royal : '#fff', color: '#fff' }}>
-                        {outcome === sel.key && <Icon name="check" size={12} />}
-                      </span>
-                      {resultMarket.type === 'fancy' ? sel.label : `${sel.label} wins`}
-                    </button>
-                  ))}
+                  {resultMarket.type === 'fancy'
+                    ? (['BACK', 'LAY'] as const).map((side) => (
+                      <button key={side} type="button" onClick={() => setOutcome(side)}
+                        className="flex items-center gap-2.5 rounded-xl border-2 px-4 py-3 text-left font-semibold transition"
+                        style={outcome === side
+                          ? { borderColor: COLORS.royal, background: side === 'BACK' ? COLORS.back : COLORS.lay, color: COLORS.navy }
+                          : { borderColor: '#E2E8F0', color: '#334155' }}>
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2"
+                          style={{ borderColor: outcome === side ? COLORS.royal : '#CBD5E1', background: outcome === side ? COLORS.royal : '#fff', color: '#fff' }}>
+                          {outcome === side && <Icon name="check" size={12} />}
+                        </span>
+                        <span>
+                          {side} wins
+                          <span className="block text-xs font-medium opacity-75">
+                            {side === 'BACK'
+                              ? `Total reaches ${resultMarket.runsLine} runs or more`
+                              : `Total stays below ${resultMarket.runsLine} runs`}
+                          </span>
+                        </span>
+                      </button>
+                    ))
+                    : resultMarket.selections.map((sel) => (
+                      <button key={sel.key} type="button" onClick={() => setOutcome(sel.key)}
+                        className="flex items-center gap-2.5 rounded-xl border-2 px-4 py-3 text-left font-semibold transition"
+                        style={outcome === sel.key
+                          ? { borderColor: COLORS.royal, background: '#EAF2FB', color: COLORS.navy }
+                          : { borderColor: '#E2E8F0', color: '#334155' }}>
+                        <span className="flex h-5 w-5 items-center justify-center rounded-full border-2"
+                          style={{ borderColor: outcome === sel.key ? COLORS.royal : '#CBD5E1', background: outcome === sel.key ? COLORS.royal : '#fff', color: '#fff' }}>
+                          {outcome === sel.key && <Icon name="check" size={12} />}
+                        </span>
+                        {sel.label} wins
+                      </button>
+                    ))}
                   {resultMarket.type === 'fancy' && (
                     <>
                       <button type="button" onClick={() => setOutcome('__PASS__')}
@@ -1600,7 +1720,7 @@ export default function AdminPanel(props: AdminProps) {
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
               <Icon name="search" size={17} />
             </span>
-            <input className="input pl-10" placeholder="Search user by name or mobile…"
+            <input aria-label="Search wallet users by name or mobile" className="input pl-10" placeholder="Search user by name or mobile…"
               value={walletSearch} onChange={(e) => setWalletSearch(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') searchWalletUsers(walletSearch); }} />
           </div>
@@ -1705,7 +1825,7 @@ export default function AdminPanel(props: AdminProps) {
                   </div>
                   {w.status === 'PENDING' && (
                     <div className="mt-3.5 flex flex-wrap items-center gap-2">
-                      <input className="input min-w-52 flex-1" placeholder="Note for the user (optional)"
+                      <input aria-label="Withdrawal note for the user" className="input min-w-52 flex-1" placeholder="Note for the user (optional)"
                         value={wdNotes[w.id] || ''}
                         onChange={(e) => setWdNotes((prev) => ({ ...prev, [w.id]: e.target.value }))} />
                       <button type="button" className="btn btn-emerald" onClick={() => decideWithdrawal(w, 'approve')}>
@@ -1734,11 +1854,11 @@ export default function AdminPanel(props: AdminProps) {
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
               <Icon name="search" size={17} />
             </span>
-            <input className="input pl-10" placeholder="Search user, reference or note…"
+            <input aria-label="Search transactions" className="input pl-10" placeholder="Search user, reference or note…"
               value={txSearch} onChange={(e) => setTxSearch(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') loadTransactions(); }} />
           </div>
-          <input className="input w-44" placeholder="Type filter" list="mb-tx-types"
+          <input aria-label="Transaction type filter" className="input w-44" placeholder="Type filter" list="mb-tx-types"
             value={txType} onChange={(e) => setTxType(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') loadTransactions(); }} />
           <datalist id="mb-tx-types">
@@ -1945,7 +2065,7 @@ export default function AdminPanel(props: AdminProps) {
         onClick={() => setSidebarOpen(false)} />
 
       {/* deep-navy sidebar */}
-      <aside className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col shadow-2xl transition-transform duration-300 lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
+      <aside className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col pb-safe pt-safe shadow-2xl transition-transform duration-300 lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
         style={{ background: `linear-gradient(180deg, ${COLORS.navy} 0%, #081426 100%)` }}>
         <div className="flex items-center justify-between border-b border-white/10 px-4 py-4">
           <Logo light size={38} />
@@ -1978,7 +2098,7 @@ export default function AdminPanel(props: AdminProps) {
       </aside>
 
       <div className="lg:pl-64">
-        <header className="sticky top-0 z-30 flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-3 shadow-sm sm:px-5">
+        <header className="sticky top-0 z-30 flex items-center gap-2 border-b border-slate-200 bg-white px-3 pb-3 pt-safe shadow-sm sm:px-5">
           <button type="button" aria-label="Open admin menu" onClick={() => setSidebarOpen(true)}
             className="rounded-lg p-2 text-slate-700 hover:bg-slate-100 lg:hidden">
             <Icon name="menu" size={22} />

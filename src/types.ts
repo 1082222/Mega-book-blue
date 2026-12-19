@@ -54,10 +54,10 @@ export interface Market {
   type: MarketType;
   innings: number;
   milestone: number | null;
+  /** Session runs line for fancy markets (admin-set); 0 for fixed markets. */
+  runsLine: number;
   name: string;
   status: MarketStatus;
-  /** Admin-set session runs line (fancy markets only). */
-  runsLine?: number | null;
   selections: Selection[];
 }
 
@@ -91,8 +91,6 @@ export interface Bet {
   selection?: string;
   side: string;
   ratio: number;
-  /** Session runs line accepted when the bet was placed. */
-  runsLine?: number | null;
   stakePaise: number;
   liabilityPaise: number;
   potentialProfitPaise: number;
@@ -176,8 +174,6 @@ export interface SlipSelection {
   match: Match;
   market: Market;
   selection: Selection;
-  side: 'BACK' | 'LAY';
+  side: 'BACK' | 'LAY' | 'YES' | 'NO';
   ratio: number;
-  /** Session runs line shown when the slip was opened. */
-  runsLine?: number | null;
 }

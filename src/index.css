@@ -18,7 +18,7 @@ html { scroll-behavior: smooth; }
 body {
   background: var(--bg);
   color: var(--ink);
-  font-family: ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: Archivo, ui-sans-system, system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 * { -webkit-tap-highlight-color: transparent; }
@@ -144,3 +144,25 @@ body {
 .no-scrollbar { scrollbar-width: none; }
 .thin-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
 .thin-scroll::-webkit-scrollbar-thumb { background: #b6cbe4; border-radius: 999px; }
+
+/* ---------- artifact theme parity: safe-area + base ---------- */
+:root {
+  color-scheme: light;
+  --surface: #ffffff;
+  --text: #0f172a;
+  --dim: #64748b;
+  --border: #e2e8f0;
+  --accent: #2563eb;
+  --on-accent: #ffffff;
+  --radius: 12px;
+}
+.pt-safe { padding-top: env(safe-area-inset-top); }
+.pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+.bottom-safe-offset-24 { bottom: calc(6rem + env(safe-area-inset-bottom)); }
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fade-up, .sheet-in, .toast-in, .skeleton, .processing-ring, .processing-dot, .live-dot { animation: none; }
+  html { scroll-behavior: auto; }
+}

@@ -47,15 +47,16 @@ export function normalizeBet(b: Bet): Bet {
 
 /* ---------------- Logo: stumps + bails + ball emblem, bold wordmark ---------------- */
 export function LogoMark({ size = 42 }: { size?: number }) {
+  const gradientId = React.useId().replace(/[^a-zA-Z0-9]/g, '');
   return (
     <svg width={size} height={size} viewBox="0 0 48 48" role="img" aria-label="MEGA BOOK logo" className="shrink-0">
       <defs>
-        <linearGradient id="mb-navy" x1="0" y1="0" x2="1" y2="1">
+        <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="#1B4D89" />
           <stop offset="100%" stopColor="#0B1C33" />
         </linearGradient>
       </defs>
-      <rect x="1" y="1" width="46" height="46" rx="11" fill="url(#mb-navy)" />
+      <rect x="1" y="1" width="46" height="46" rx="11" fill={`url(#${gradientId})`} />
       {/* stumps */}
       <rect x="11" y="15" width="4" height="22" rx="2" fill="#B8DDFB" />
       <rect x="18" y="15" width="4" height="22" rx="2" fill="#FFFFFF" />
@@ -232,8 +233,10 @@ export function StatusChip({ status }: { status: string }) {
 export function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
   return (
     <div>
-      <label className="label">{label}</label>
-      {children}
+      <label className="block">
+        <span className="label">{label}</span>
+        {children}
+      </label>
       {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
     </div>
   );
